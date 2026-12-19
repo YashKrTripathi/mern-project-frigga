@@ -18,6 +18,7 @@ side vector database, no queue, no auth.
 Docs: [architecture](docs/00-ARCHITECTURE.md) · [theory](docs/01-PROJECT-THEORY.md) ·
 [errors & fixes](docs/02-ERRORS-AND-FIXES.md) · [security](docs/03-SECURITY.md) ·
 [MERN utilization](docs/04-MERN-UTILIZATION.md) · build log [phase1](docs/phase1.md)…[phase7](docs/phase7.md)
+— Word copies of all of these are in [docs/docx](docs/docx), regenerated with `npm run docs:docx`.
 
 ---
 
@@ -112,6 +113,7 @@ Open **http://localhost:5173**. Other scripts:
 | `npm run test` | 178 Vitest + Supertest tests (no network, no database needed) |
 | `npm run typecheck` | `tsc --noEmit` in both workspaces |
 | `npm run audit` | `npm audit --omit=dev` then a high-level audit — **run this after every dependency change** |
+| `npm run docs:docx` | rewrite the Word copies in `docs/docx/` from `README.md` + `docs/*.md` (`scripts/md-to-docx.mjs`, no extra packages) |
 
 ## RUN CHECKLIST — do this once, by hand
 

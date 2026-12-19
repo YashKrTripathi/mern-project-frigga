@@ -15,7 +15,8 @@
     "start": "npm run start --workspace server",
     "test": "npm run test --workspace server",
     "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace client",
-    "audit": "npm audit --omit=dev && npm audit --audit-level=high"
+    "audit": "npm audit --omit=dev && npm audit --audit-level=high",
+    "docs:docx": "node scripts/md-to-docx.mjs"
   },
   "devDependencies": {
     "concurrently": "9.1.2"
