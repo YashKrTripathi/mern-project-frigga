@@ -1,0 +1,142 @@
+# 00 — Architecture
+
+RepoSense indexes a public GitHub repository into MongoDB Atlas Vector Search, then answers
+questions about it with an agent that is only allowed to look inside that one repository.
+Two pipelines, one database, one thin API, one page.
+
+```
+                 ┌────────────────────── PIPELINE 1 · INGESTION ──────────────────────┐
+ https://github.com/owner/repo
+        │
+        ▼
+ POST /api/repos/ingest ──▶ reposController ──▶ services/ingester.ts
+   5 req/hour, Zod body          │
+                                 ├─ github.ts      parseGitHubUrl → archive URL → fetch (90 s, no redirects)
+                                 │                 assertEntriesSafe  (Zip-Slip, symlinks)
+                                 │                 enforceDecompressedBudget (50 MB, counted while extracting)
+                                 │                 shouldIndexFile    (allowlist, caps, skip lists)
+                                 ├─ redactor.ts    redactSecrets → [REDACTED]   (BEFORE anything is stored)
+                                 ├─ chunker.ts     800 chars / 100 overlap, filePath + startLine + endLine
+                                 ├─ embedder.ts    text-embedding-3-small, batches of 100, 4 retries
+                                 └─ CodeChunk      bulkWrite with embedding    Repo → status 'ready'
+        │
+        ▼        (202 Accepted + statusUrl; the client polls, there is no socket)
+
+                 └────────────────────── PIPELINE 2 · QUERY ──────────────────────────┘
+
+ question ──▶ POST /api/chat (30 req/min, Zod body) ──▶ chatController ──▶ services/agent.ts
+                                                                     │
+                                     ┌───────────────────────────────┘
+                                     │  tool loop, MAX 5 iterations, ≤4 tool calls each
+                                     ├─ semantic_search → embedder + retriever ($vectorSearch, repoId filter)
+                                     ├─ read_file       → fileReader (containment, chunk fallback, redacted)
+                                     └─ list_files      → retriever.listIndexedFiles
+                                     │
+                                     ▼
+                     { answer, sources[], toolsUsed[], meta }  ──▶ auditor.recordQuery
+                                     │
+                                     ▼
+                     React: markdown (no raw HTML) + numbered citations + tool badges + "AI-generated"
+```
+
+---
+
+## 1. The layers, and what each is allowed to know
+
+| Layer | Files | May know | May never know |
+| --- | --- | --- | --- |
+| routes | `routes/*.ts` | URL, method, limiter, which Zod schema | Mongoose, OpenAI |
+| middleware | `middleware/*.ts` | the shape of a request | business rules |
+| controllers | `controllers/*.ts` | the validated request, the HTTP status, the response shape | `req.body` unvalidated, the filesystem, the vector |
+| services | `services/*.ts` | the domain: GitHub, files, chunks, embeddings, retrieval, the agent loop | Express `Request`/`Response` |
+| models | `models/*.ts` | the schema and its indexes | HTTP, OpenAI |
+| utils | `utils/*.ts` | nothing domain-specific | any of the above |
+
+Two rules keep that honest. A service never imports Express, so `agent.ts` is testable without
+a server; and a controller never touches the filesystem or the vector directly — the agent's
+`read_file` goes through `fileReader.ts`, whose containment is checked twice.
+
+## 2. Request lifecycle (every route, in this order)
+
+`app.ts`: `disable('x-powered-by')` → `trust proxy = false` → `helmet()` → `cors(allowlist)` →
+`express.json({ limit: '1mb' })` → `mongoSanitize({ replaceWith: '_' })` → `requestId` →
+`accessLog` → routers (`/api`, `/api/repos`, `/api/chat`) → `notFoundHandler` → `errorHandler`.
+
+Why that order matters: sanitise *after* the body exists, `requestId` *before* anything can log
+(so every log line is joinable to one request), `notFound` before the error handler (a 404 is
+not an exception), `trust proxy = false` so a client cannot forge `X-Forwarded-For` past the
+rate limiter (R5).
+
+Inside a route: limiter → `validate({ body | params })` → handler. `readValidated(req, part)`
+is the only way a handler gets data, and it throws `500 NOT_VALIDATED` if that part was never
+validated — a route that forgets `validate()` fails loudly. (That guard exists because of a real
+bug: see `02-ERRORS-AND-FIXES.md` #1.)
+
+## 3. Data model
+
+```
+Repo        name(200) url(300) status∈{pending,ready,failed}(indexed, default pending)
+            fileCount chunkCount storagePath(500) lastError(400, select:false) + timestamps
+            index { url:1, status:1 }
+CodeChunk   repoId→Repo(indexed) filePath(500) startLine endLine content(≤4000) language(20)
+            embedding:[Number] (required, select:false) + timestamps
+            index { repoId:1, filePath:1, startLine:1 }     ← list_files + read_file fallback
+            Atlas Search index "vector_index": vector 1536 cosine on `embedding`, filter on `repoId`
+AuditLog    timestamp(indexed) repoId→Repo repoName question(≤200) toolsUsed[enum]
+            responseTimeMs tokenCount iterations outcome∈{answered,insufficient_context,error}
+            index { timestamp:-1 }
+```
+
+`select: false` on `embedding` and `lastError` is a second line of defence: `Repo.find()` and
+`CodeChunk.find()` cannot return either by forgetting a projection. `storagePath` exists because
+`read_file` may need lines that fall *between* stored chunks; if the scratch directory is gone
+after a restart, `fileReader.ts` rebuilds the file from its chunks.
+
+## 4. The constants that define behaviour
+
+| Concern | Constant | Value | File |
+| --- | --- | --- | --- |
+| chunk size | `MAX_CHUNK_CHARS` / `CHUNK_OVERLAP_CHARS` | 800 / 100 | `chunker.ts` |
+| retrieval | `RETRIEVAL_LIMIT` / `NUM_CANDIDATES_MULTIPLIER` / `MIN_SIMILARITY_SCORE` | 5 / 10 / 0.35 | `retriever.ts` |
+| agent | `MAX_ITERATIONS` / `MAX_TOOL_CALLS_PER_ITERATION` | 5 / 4 | `agent.ts` |
+| model | `ANSWER_MODEL` / `ANSWER_MAX_TOKENS` / `ANSWER_TEMPERATURE` | `gpt-4o-mini` / 800 / 0.2 | `agent.ts` |
+| context | `CONTEXT_CHAR_BUDGET` / `QUESTION_MAX_CHARS` | 12 000 / 1000 | `agent.ts` |
+| embeddings | `EMBEDDING_MODEL` / batch / retries | `text-embedding-3-small` / 100 / 4 | `embedder.ts` |
+| vectors | `EMBEDDING_DIMENSIONS` / `VECTOR_INDEX_NAME` | 1536 / `vector_index` | `models/CodeChunk.ts` |
+| archive | file / count / decompressed / download caps | 1 MB / 2000 / 50 MB / 25 MB, 90 s | `github.ts` |
+| read_file | `READ_FILE_MAX_LINES` / `MAX_CHARS` / `env.READ_FILE_MAX_BYTES` | 400 / 20 000 / 160 KB | `fileReader.ts` |
+| audit | `AUDIT_QUESTION_MAX_CHARS` | 200 | `models/AuditLog.ts` |
+| limits | chat / ingest | 30 per min / 5 per hour | `middleware/rateLimiters.ts` |
+| shutdown | `FORCE_EXIT_MS` / `MAX_CONNECT_ATTEMPTS` | 5000 / 5 | `index.ts`, `config/db.ts` |
+
+## 5. Where each security rule physically lives
+
+| Rule | File(s) |
+| --- | --- |
+| R1 untrusted data, `<code_context>` | `services/agent.ts` (`neutralizeContextDelimiters` on every snippet) |
+| R2 hostile repo, redact before store | `services/github.ts`, `services/redactor.ts`, `services/chunker.ts` |
+| R3 no secrets in the prompt | `services/agent.ts` (system prompt is a constant, no env interpolation) |
+| R4 no vectors out | `services/retriever.ts` `$project`, `models/CodeChunk.ts` `select:false`, `client/src/types.ts` |
+| R5 rate limits, key server-side | `middleware/rateLimiters.ts`, `config/env.ts` |
+| R6 sources + toolsUsed | `services/agent.ts` (collected), `client/src/components/AnswerCard.tsx` |
+| R7 audit | `services/auditor.ts`, `models/AuditLog.ts` |
+| R8 minimal pinned deps | `package.json` × 3, committed lockfiles |
+| R9 refuse, never invent | `agent.ts` `INSUFFICIENT_CONTEXT_MESSAGE`, rendered verbatim |
+| R10 path + URL containment | `utils/safePath.ts`, `services/github.ts`, `middleware/errorHandler.ts`, `app.ts` CORS |
+| R11 no personal data | `models/AuditLog.ts` truncation, `client` (no storage, `credentials:'omit'`) |
+| R12 validate everything, no HTML sink | `middleware/validate.ts`, `client/src/components/Markdown.tsx` |
+
+Full evidence, threat model and the test that proves each line: `03-SECURITY.md`.
+
+## 6. Deployment shapes
+
+* **Development** — `npm run dev` (concurrently): API on `:4000`, Vite on `:5173` proxying
+  `/api`. The browser stays same-origin, so the CORS allowlist never needs widening.
+* **Single host** — `npm run build`, then serve `client/dist` from Express behind HTTPS; the
+  relative `/api` paths keep working and `CLIENT_ORIGIN` becomes the site's own origin.
+* **Split** — API on a Node host, client on a static host; then set `VITE_API_BASE_URL` at
+  build time and add the client origin to `CLIENT_ORIGIN`. Nothing else changes.
+
+Not built, deliberately: authentication (there is nothing personal to protect — R11), queues
+(ingestion runs in-process behind a 5/hour limiter), WebSockets (a 3 s poll while a repository
+is `pending`, and silence otherwise).

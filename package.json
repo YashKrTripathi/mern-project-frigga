@@ -1,0 +1,26 @@
+{
+  "name": "reposense",
+  "private": true,
+  "version": "1.0.0",
+  "description": "RepoSense - security-hardened agentic RAG over GitHub repositories (MERN + Atlas Vector Search)",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c cyan,magenta \"npm run dev --workspace server\" \"npm run dev --workspace client\"",
+    "dev:server": "npm run dev --workspace server",
+    "dev:client": "npm run dev --workspace client",
+    "build": "npm run build --workspace server && npm run build --workspace client",
+    "start": "npm run start --workspace server",
+    "test": "npm run test --workspace server",
+    "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace client",
+    "audit": "npm audit --omit=dev && npm audit --audit-level=high"
+  },
+  "devDependencies": {
+    "concurrently": "9.1.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
