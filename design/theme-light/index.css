@@ -1,0 +1,154 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* One reset, one spacing scale, one page container — the three things that make a UI
+   look deliberate rather than assembled. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+:root {
+  --s1: 8px;
+  --s2: 16px;
+  --s3: 24px;
+  --s4: 32px;
+  --s5: 48px;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  @apply bg-paper text-ink font-body antialiased;
+  font-size: 1rem;
+  line-height: 1.6;
+  min-height: 100vh;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* Visible keyboard focus everywhere: a mouse-only interface is not an accessible one. */
+:focus-visible {
+  outline: 2px solid theme('colors.accent.DEFAULT');
+  outline-offset: 2px;
+}
+
+.page {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 var(--s3);
+}
+
+/* ---------- answers ----------
+   react-markdown returns plain elements, so their typography lives here. There is no
+   rehype-raw and no dangerouslySetInnerHTML anywhere in this app: text that began life
+   inside someone else's repository is rendered as text, never as markup (R1, R12). */
+.answer-body {
+  font-size: 1rem;
+  color: theme('colors.ink');
+}
+
+.answer-body > * + * {
+  margin-top: var(--s2);
+}
+
+.answer-body h1,
+.answer-body h2,
+.answer-body h3 {
+  @apply font-display font-semibold;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.answer-body h1 {
+  font-size: 1.375rem;
+}
+
+.answer-body h2 {
+  font-size: 1.1875rem;
+}
+
+.answer-body h3 {
+  font-size: 1.0625rem;
+}
+
+.answer-body ul,
+.answer-body ol {
+  padding-left: 1.35rem;
+}
+
+.answer-body ul {
+  list-style: disc;
+}
+
+.answer-body ol {
+  list-style: decimal;
+}
+
+.answer-body li + li {
+  margin-top: var(--s1);
+}
+
+.answer-body a {
+  @apply text-accent-deep underline underline-offset-2;
+}
+
+.answer-body blockquote {
+  @apply border-l-2 border-rule text-muted;
+  padding-left: var(--s2);
+  font-style: italic;
+}
+
+.answer-body code {
+  @apply bg-accent-soft text-accent-deep font-mono rounded-chip;
+  font-size: 0.875em;
+  padding: 0.1em 0.35em;
+}
+
+.answer-body pre {
+  @apply bg-code text-[#E7E3D9] rounded-card overflow-x-auto;
+  padding: var(--s2) var(--s3);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.answer-body pre code {
+  @apply bg-transparent text-inherit p-0;
+  font-size: inherit;
+}
+
+.answer-body table {
+  @apply w-full border-collapse text-sm;
+}
+
+.answer-body th,
+.answer-body td {
+  @apply border border-rule text-left align-top;
+  padding: var(--s1) var(--s2);
+}
+
+.answer-body th {
+  @apply bg-accent-soft font-semibold;
+}
+
+/* ---------- scrollbar, kept quiet ---------- */
+* {
+  scrollbar-width: thin;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
