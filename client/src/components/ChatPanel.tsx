@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { ApiError, askQuestion, QUESTION_MAX_CHARS } from '../api.js';
-import type { AnswerResponse } from '../types.js';
+import type { AnswerResponse, RepoStatus } from '../types.js';
 import { AnswerCard } from './AnswerCard.js';
 import { Notice } from './Notice.js';
 
@@ -25,10 +25,22 @@ interface Turn {
 interface ChatPanelProps {
   readonly repoId: string;
   readonly repoUrl: string;
-  readonly repoReady: boolean;
+  readonly repoStatus: RepoStatus;
 }
 
-export function ChatPanel({ repoId, repoUrl, repoReady }: ChatPanelProps): JSX.Element {
+/**
+ * Why the box is closed. A failed index and a queued one look the same while they are
+ * both "not ready", but only one of them fixes itself, so the help line names the state
+ * the badge actually shows instead of always promising a queue.
+ */
+function helpText(status: RepoStatus, length: number): string {
+  if (status === 'ready') return `${String(length)}/${String(QUESTION_MAX_CHARS)} characters · Ctrl+Enter to ask`;
+  if (status === 'failed') return 'Indexing this repository failed — the reason is on its row above. Questions are refused until it is indexed again.';
+  return 'This repository is still queued — questions are refused until its index is ready.';
+}
+
+export function ChatPanel({ repoId, repoUrl, repoStatus }: ChatPanelProps): JSX.Element {
+  const repoReady = repoStatus === 'ready';
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [pending, setPending] = useState<string | null>(null);
@@ -77,9 +89,10 @@ export function ChatPanel({ repoId, repoUrl, repoReady }: ChatPanelProps): JSX.E
 
   return (
     <section className="grid gap-s3" aria-label="Ask the repository">
-      <form onSubmit={onSubmit} className="rounded-card border border-rule bg-white p-s3 shadow-card">
-        <label htmlFor="question" className="font-display text-xs uppercase tracking-widest text-muted">
-          Ask about <span className="font-mono normal-case tracking-normal text-accent-deep">{repoUrl.replace('https://github.com/', '')}</span>
+      <form onSubmit={onSubmit} className="rounded-card border border-rule bg-surface p-s3 shadow-card">
+        <label htmlFor="question" className="eyebrow">
+          Ask about{' '}
+          <span className="break-all font-mono normal-case tracking-normal text-accent-deep">{repoUrl.replace('https://github.com/', '')}</span>
         </label>
         <textarea
           id="question"
@@ -92,18 +105,16 @@ export function ChatPanel({ repoId, repoUrl, repoReady }: ChatPanelProps): JSX.E
           disabled={!repoReady || pending !== null}
           placeholder="How does the retry logic work, and which file decides the back-off?"
           aria-describedby="question-help"
-          className="mt-s2 w-full resize-y rounded-card border border-rule bg-paper px-s2 py-s2 text-sm leading-relaxed placeholder:text-muted/60 focus:border-accent disabled:bg-rule/30"
+          className="mt-s2 w-full resize-y rounded-card border border-rule bg-paper px-s2 py-s2 text-sm leading-relaxed placeholder:text-muted/70 focus:border-accent disabled:opacity-60"
         />
         <div className="mt-s2 flex flex-wrap items-center justify-between gap-s2">
           <p id="question-help" className="text-xs text-muted">
-            {repoReady
-              ? `${String(question.length)}/${String(QUESTION_MAX_CHARS)} characters · Ctrl+Enter to ask`
-              : 'This repository is still queued — questions are refused until its index is ready.'}
+            {helpText(repoStatus, question.length)}
           </p>
           <button
             type="submit"
             disabled={!repoReady || pending !== null || trimmed.length === 0}
-            className="rounded-chip bg-accent px-s3 py-s2 text-sm font-medium text-paper transition-colors duration-150 hover:bg-accent-deep active:translate-y-px disabled:cursor-not-allowed disabled:bg-muted/50"
+            className="rounded-chip bg-accent px-s3 py-s2 text-sm font-medium text-paper transition-colors duration-150 hover:bg-accent-deep active:translate-y-px disabled:cursor-not-allowed disabled:bg-muted disabled:text-paper"
           >
             {pending !== null ? 'Thinking…' : 'Ask'}
           </button>
@@ -116,30 +127,36 @@ export function ChatPanel({ repoId, repoUrl, repoReady }: ChatPanelProps): JSX.E
         </Notice>
       ) : null}
 
-      {pending !== null ? (
-        <p role="status" className="flex items-center gap-s2 rounded-card border border-rule bg-white px-s3 py-s2 text-sm text-muted shadow-card">
-          <span aria-hidden="true" className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent" />
-          Searching the index and composing an answer…
-        </p>
-      ) : null}
+      {/* The thread gets a visible heading, not just an aria-label: the answers are the
+          product, so the part of the screen they occupy should be named on the screen. */}
+      <div className="grid gap-s2 content-start">
+        <h2 className="eyebrow">Answer thread</h2>
 
-      {turns.length === 0 && pending === null ? (
-        <p className="rounded-card border border-dashed border-rule px-s3 py-s5 text-center text-sm text-muted">
-          No questions yet in this session. Answers arrive with the exact lines they came from.
-        </p>
-      ) : null}
+        {pending !== null ? (
+          <p role="status" className="flex items-center gap-s2 rounded-card border border-rule bg-surface px-s3 py-s2 text-sm text-muted shadow-card">
+            <span aria-hidden="true" className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent" />
+            Searching the index and composing an answer…
+          </p>
+        ) : null}
 
-      <div className="grid gap-s3">
-        {turns.map((turn, index) =>
-          turn.response ? (
-            <AnswerCard key={`${String(index)}:${turn.question.slice(0, 24)}`} question={turn.question} response={turn.response} repoUrl={repoUrl} />
-          ) : (
-            <p key={`${String(index)}:${turn.question.slice(0, 24)}`} className="rounded-card border border-danger/30 bg-[#FBF0EE] px-s3 py-s2 text-sm text-danger">
-              No answer for: {turn.question}
-            </p>
-          )
-        )}
-        <div ref={threadEnd} />
+        {turns.length === 0 && pending === null ? (
+          <p className="rounded-card border border-dashed border-rule px-s3 py-s5 text-center text-sm text-muted">
+            No questions yet in this session. Answers arrive with the exact lines they came from.
+          </p>
+        ) : null}
+
+        <div className="grid gap-s2">
+          {turns.map((turn, index) =>
+            turn.response ? (
+              <AnswerCard key={`${String(index)}:${turn.question.slice(0, 24)}`} question={turn.question} response={turn.response} repoUrl={repoUrl} />
+            ) : (
+              <p key={`${String(index)}:${turn.question.slice(0, 24)}`} className="rounded-card border border-danger/40 bg-danger-soft px-s3 py-s2 text-sm text-danger">
+                No answer for: {turn.question}
+              </p>
+            )
+          )}
+          <div ref={threadEnd} />
+        </div>
       </div>
     </section>
   );

@@ -41,7 +41,7 @@ export function IngestPanel({ onAccepted, onError }: { onAccepted: (repo: Repo) 
 
   return (
     <form onSubmit={(event) => void submit(event)} className="grid gap-s2">
-      <label htmlFor="repo-url" className="font-display text-xs uppercase tracking-widest text-muted">
+      <label htmlFor="repo-url" className="eyebrow">
         Public GitHub repository
       </label>
       <input
@@ -57,12 +57,12 @@ export function IngestPanel({ onAccepted, onError }: { onAccepted: (repo: Repo) 
         onChange={(event) => setUrl(event.target.value)}
         aria-describedby="ingest-help"
         disabled={busy}
-        className="w-full rounded-card border border-rule bg-white px-s2 py-s2 font-mono text-sm placeholder:text-muted/60 focus:border-accent disabled:bg-rule/30"
+        className="w-full rounded-card border border-rule bg-paper px-s2 py-s2 font-mono text-sm placeholder:text-muted/70 focus:border-accent disabled:opacity-60"
       />
       <button
         type="submit"
         disabled={busy || url.trim().length === 0}
-        className="rounded-chip bg-accent px-s3 py-s2 text-sm font-medium text-paper transition-colors duration-150 hover:bg-accent-deep active:translate-y-px disabled:cursor-not-allowed disabled:bg-muted/50"
+        className="rounded-chip bg-accent px-s3 py-s2 text-sm font-medium text-paper transition-colors duration-150 hover:bg-accent-deep active:translate-y-px disabled:cursor-not-allowed disabled:bg-muted disabled:text-paper"
       >
         {busy ? 'Submitting…' : 'Index repository'}
       </button>

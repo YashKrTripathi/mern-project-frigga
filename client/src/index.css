@@ -21,6 +21,9 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  /* Tells the browser this page is dark, so form controls, scrollbars and the default
+     text-selection colours stop coming back light-on-dark and glaring. */
+  color-scheme: dark;
 }
 
 body {
@@ -28,6 +31,11 @@ body {
   font-size: 1rem;
   line-height: 1.6;
   min-height: 100vh;
+}
+
+::selection {
+  background: theme('colors.accent.soft');
+  color: theme('colors.ink');
 }
 
 #root {
@@ -45,6 +53,15 @@ body {
   max-width: 1200px;
   margin: 0 auto;
   padding: 0 var(--s3);
+}
+
+@layer components {
+  /* Small uppercase labels are the only decoration this UI has. They are monospace on
+     purpose: the serif is reserved for prose and repository names, so mono chrome and
+     serif content never look like two accidents in one screen. */
+  .eyebrow {
+    @apply font-mono text-xs uppercase tracking-[0.14em] text-muted;
+  }
 }
 
 /* ---------- answers ----------
@@ -114,7 +131,7 @@ body {
 }
 
 .answer-body pre {
-  @apply bg-code text-[#E7E3D9] rounded-card overflow-x-auto;
+  @apply rounded-card overflow-x-auto bg-code text-ink;
   padding: var(--s2) var(--s3);
   font-size: 0.8125rem;
   line-height: 1.55;
@@ -142,6 +159,25 @@ body {
 /* ---------- scrollbar, kept quiet ---------- */
 * {
   scrollbar-width: thin;
+  scrollbar-color: theme('colors.rule') transparent;
+}
+
+::-webkit-scrollbar {
+  height: 10px;
+  width: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: theme('colors.rule');
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: theme('colors.muted');
 }
 
 @media (prefers-reduced-motion: reduce) {

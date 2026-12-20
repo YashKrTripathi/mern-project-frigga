@@ -16,8 +16,19 @@ function sourceLink(repoUrl: string, source: Source): string {
   return `${repoUrl.replace(/\/$/, '')}/blob/HEAD/${source.filePath}#L${String(source.startLine)}-L${String(source.endLine)}`;
 }
 
-function scoreLabel(score: number): string {
-  return `${(Math.round(score * 100) / 100).toFixed(2)}`;
+/**
+ * A ranked hit shows its similarity; a file the agent opened in full shows the word,
+ * because it was never ranked against the question and a made-up number there would
+ * look exactly like a score.
+ */
+function scoreLabel(score: number | undefined): string {
+  return score === undefined ? 'read in full' : (Math.round(score * 100) / 100).toFixed(2);
+}
+
+function scoreTitle(score: number | undefined): string {
+  return score === undefined
+    ? 'The agent opened this file in full — it was not ranked against the question'
+    : 'Vector similarity — a retrieval rank, not a correctness score';
 }
 
 export function Sources({ sources, repoUrl }: { sources: readonly Source[]; repoUrl: string }): JSX.Element | null {
@@ -25,10 +36,13 @@ export function Sources({ sources, repoUrl }: { sources: readonly Source[]; repo
 
   return (
     <section aria-label="Cited sources" className="mt-s3 border-t border-rule pt-s3">
-      <h3 className="font-display text-xs uppercase tracking-widest text-muted">Cited lines ({String(sources.length)})</h3>
+      <h3 className="eyebrow">Cited lines ({String(sources.length)})</h3>
       <ol className="mt-s2 grid gap-s2">
+        {/* bg-paper, not bg-surface: the citation row sits *inside* the answer card, so it
+            reads one step down from it. The snippet below is one step down again (`code`),
+            which is what makes a quoted line look quoted rather than merely bordered. */}
         {sources.map((source, index) => (
-          <li key={`${source.filePath}:${String(source.startLine)}-${String(source.endLine)}`} className="rounded-card border border-rule bg-white shadow-card">
+          <li key={`${source.filePath}:${String(source.startLine)}-${String(source.endLine)}`} className="rounded-card border border-rule bg-paper shadow-card">
             <div className="flex flex-wrap items-center gap-s2 px-s3 pt-s2 text-sm">
               <span className="font-mono text-xs text-accent-deep" aria-hidden="true">
                 [{String(index + 1)}]
@@ -41,11 +55,11 @@ export function Sources({ sources, repoUrl }: { sources: readonly Source[]; repo
               >
                 {source.filePath}:{String(source.startLine)}–{String(source.endLine)}
               </a>
-              <span className="ml-auto font-mono text-xs text-muted" title="Vector similarity — a retrieval rank, not a correctness score">
+              <span className="ml-auto shrink-0 font-mono text-xs text-muted" title={scoreTitle(source.score)}>
                 {scoreLabel(source.score)}
               </span>
             </div>
-            <pre className="mt-s2 overflow-x-auto border-t border-rule bg-code px-s3 py-s2 text-xs leading-relaxed text-[#E7E3D9]">
+            <pre className="mt-s2 overflow-x-auto border-t border-rule bg-code px-s3 py-s2 text-xs leading-relaxed text-ink">
               <code>{source.snippet}</code>
             </pre>
           </li>

@@ -46,13 +46,14 @@ export interface DeleteResponse {
   readonly auditQueriesRemoved: number;
 }
 
-/** The five keys the retrieval `$project` allows through (R4). */
+/** One row of the citation list: a span of a file the agent actually had in front of it. */
 export interface Source {
   readonly filePath: string;
   readonly startLine: number;
   readonly endLine: number;
   readonly snippet: string;
-  readonly score: number;
+  /** Only a vector-search hit has one; a file the agent opened in full has nothing to score. */
+  readonly score?: number;
 }
 
 /** The agent's tool allowlist; a fourth name would mean the server was changed. */

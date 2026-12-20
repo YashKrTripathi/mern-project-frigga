@@ -23,9 +23,9 @@ export function AnswerCard({ question, response, repoUrl }: { question: string; 
   const refused = response.meta.outcome === 'insufficient_context';
 
   return (
-    <article className="rounded-card border border-rule bg-white shadow-card">
+    <article className="rounded-card border border-rule bg-surface shadow-card">
       <header className="border-b border-rule px-s3 py-s2">
-        <p className="font-display text-xs uppercase tracking-widest text-muted">You asked</p>
+        <p className="eyebrow">You asked</p>
         <p className="mt-1 text-sm leading-relaxed">{question}</p>
       </header>
 
