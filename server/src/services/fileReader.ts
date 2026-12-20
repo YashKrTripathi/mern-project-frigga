@@ -26,8 +26,21 @@ export const READ_FILE_MAX_LINES = 400;
 export const READ_FILE_MAX_CHARS = 20_000;
 const MAX_PATH_ECHO = 300;
 
+/**
+ * The one scratch root, computed one way on purpose.
+ *
+ * WHY a function instead of inlining `path.resolve(process.cwd(), env.INGEST_TMP_DIR)`
+ * at each use: `path.join(cwd, '/tmp/reposense')` gives '/app/tmp/reposense' while
+ * `path.resolve` gives '/tmp/reposense'. Both spellings of INGEST_TMP_DIR have to mean
+ * the same directory, or ingestion writes under one root and reads (and deletes) under
+ * another - which is exactly what an absolute INGEST_TMP_DIR in a container triggers.
+ */
+function scratchRoot(): string {
+  return path.resolve(process.cwd(), env.INGEST_TMP_DIR);
+}
+
 export function repoDirectory(repo: RepoDoc): string {
-  const base = path.resolve(process.cwd(), env.INGEST_TMP_DIR);
+  const base = scratchRoot();
   const fallback = path.join(base, repo._id.toHexString());
   if (!repo.storagePath) return fallback;
   // storagePath is operator data, but it is still confined: a poisoned database row
@@ -38,7 +51,7 @@ export function repoDirectory(repo: RepoDoc): string {
 
 /** Stable, contained scratch directory for one repository. */
 export function scratchDirectory(repoId: string): string {
-  return path.join(process.cwd(), env.INGEST_TMP_DIR, repoId);
+  return path.join(scratchRoot(), repoId);
 }
 
 export interface ReadFileResult {
@@ -103,7 +116,7 @@ export async function readRepoFile(repo: RepoDoc, candidate: string): Promise<Re
 /** Delete the scratch directory after ingestion; kept out of the request path (R11 - no leftover copies). */
 export async function removeScratchDirectory(directory: string): Promise<void> {
   const resolved = path.resolve(directory);
-  const base = path.resolve(process.cwd(), env.INGEST_TMP_DIR);
+  const base = scratchRoot();
   if (!resolved.startsWith(`${base}${path.sep}`)) {
     logger.warn({ directory }, 'refused to delete a directory outside the ingestion scratch root');
     return;
