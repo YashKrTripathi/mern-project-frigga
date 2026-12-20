@@ -55,7 +55,22 @@ const repoSchema = new Schema<RepoAttrs>(
   { timestamps: true, versionKey: false }
 );
 
-/** A repository URL may be re-ingested, but never twice at the same time. */
-repoSchema.index({ url: 1, status: 1 }, { unique: false });
+/**
+ * A repository URL may be re-ingested, but never twice at the same time.
+ *
+ * WHY *partial* unique: the promise is "one pending row per URL", not "one row per
+ * URL" - re-submitting a URL that is already indexed is meant to create a second
+ * attempt (README run checklist), and a plain unique index on `url` would break that.
+ * The filter keeps only `pending` documents in the index, so the database itself
+ * enforces the check the controller performs by hand, and two simultaneous POSTs for
+ * the same URL can no longer both pass the `findOne` and both start a pipeline.
+ *
+ * WHY `unique: false` here would have been a lie: a non-unique compound index enforces
+ * nothing. It only made the line look like a constraint in the schema.
+ *
+ * NOTE: `autoIndex` is off in `config/db.ts`, so this index exists only because
+ * `ensureIndexes()` is called at boot - a schema declaration alone creates nothing.
+ */
+repoSchema.index({ url: 1, status: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
 
 export const Repo = model<RepoAttrs>('Repo', repoSchema);

@@ -16,7 +16,8 @@ import { EMBEDDING_DIMENSIONS } from '../models/CodeChunk.js';
  * here, at the point where the mistake is created, and named in the error.
  */
 
-export const EMBEDDING_MODEL = 'text-embedding-3-small';
+/** Resolved from OPENAI_EMBEDDING_MODEL; must stay 1536-wide to match the Atlas vector index. */
+export const EMBEDDING_MODEL = env.OPENAI_EMBEDDING_MODEL;
 export const EMBEDDING_BATCH_SIZE = 100;
 export const EMBEDDING_MAX_RETRIES = 4;
 export const EMBEDDING_RETRY_BASE_MS = 400;
@@ -35,7 +36,7 @@ let sharedClient: EmbeddingClient | undefined;
 
 export function embeddingClient(): EmbeddingClient {
   if (sharedClient) return sharedClient;
-  const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 60_000, maxRetries: 0 });
+  const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY, baseURL: env.OPENAI_BASE_URL, timeout: 60_000, maxRetries: 0 });
   sharedClient = {
     create: async (params) => openai.embeddings.create({ model: params.model, input: [...params.input], dimensions: params.dimensions })
   };
@@ -53,8 +54,12 @@ export function sanitizeEmbeddingInput(text: string): string {
   return text.replace(/[\x00-\x1f]/g, '').slice(0, EMBEDDING_MAX_INPUT_CHARS);
 }
 
+function statusOf(error: unknown): number {
+  return typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status: unknown }).status) : 0;
+}
+
 function retryable(error: unknown): boolean {
-  const status = typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status: unknown }).status) : 0;
+  const status = statusOf(error);
   if (status === 429 || (status >= 500 && status <= 599)) return true;
   return status === 0; // network/timeout style failures carry no HTTP status
 }
@@ -81,14 +86,33 @@ async function createBatch(input: readonly string[], client: EmbeddingClient): P
     } catch (error) {
       lastError = error;
       if (error instanceof HttpError) throw error;
+      const status = statusOf(error);
+      if (status === 401 || status === 403) {
+        // Refused credentials fail identically on every retry, so the loop stops here and
+        // names the cause. The provider's own error text stays in the log, never in the
+        // response (R10).
+        logger.error({ status, model: EMBEDDING_MODEL, baseUrl: env.OPENAI_BASE_URL }, 'embedding provider refused this key for the model');
+        throw new HttpError(
+          502,
+          'EMBEDDING_PROVIDER_REJECTED',
+          `This API key is not allowed to use the embedding model "${EMBEDDING_MODEL}". The chat model works, but embeddings are a separate permission - ask the provider to enable one for the key.`
+        );
+      }
       if (!retryable(error) || attempt === EMBEDDING_MAX_RETRIES) break;
       const wait = EMBEDDING_RETRY_BASE_MS * 2 ** (attempt - 1);
       logger.warn({ attempt, retryInMs: wait }, 'embedding batch failed, retrying');
       await delay(wait);
     }
   }
-  logger.error({ err: lastError }, 'embedding batch permanently failed');
-  throw new HttpError(502, 'EMBEDDING_FAILED', 'Could not reach the embedding provider. Please try again later.');
+  const status = statusOf(lastError);
+  logger.error({ err: lastError, status, model: EMBEDDING_MODEL }, 'embedding batch permanently failed');
+  // WHY the status and model name in the user-facing string: "could not reach the provider"
+  // sent people to check their network when the real answer was usually the HTTP status -
+  // 429 (the gateway is throttling), 5xx (it is down), 404 (this key has no such model) or
+  // no status at all (connection refused). A number and a model name leak nothing; the
+  // provider's own error body stays in the log, where the key could hide (R10).
+  const why = status === 0 ? 'the connection to the provider failed' : `the provider answered HTTP ${String(status)}`;
+  throw new HttpError(502, 'EMBEDDING_FAILED', `Embedding failed while indexing: ${why} from model "${EMBEDDING_MODEL}". Try again in a minute.`);
 }
 
 /** Embed a list of texts, preserving input order in the output. */

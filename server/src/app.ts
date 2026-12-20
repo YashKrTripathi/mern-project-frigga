@@ -26,7 +26,12 @@ import { chatRouter } from './routes/chat.js';
 export function createApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', false);
+  // Number of proxy hops to believe, from TRUST_PROXY_HOPS (default 0 = believe none).
+  // 0 behaves exactly like `false`: req.ip is the socket address, so a client cannot
+  // forge X-Forwarded-For to escape a limiter bucket (R5, R10). Set it to the real hop
+  // count (1 for nginx on the same host) when a proxy in front rewrites the address,
+  // otherwise every user of that proxy shares one bucket. Never `true`.
+  app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   app.use(helmet());
   app.use(

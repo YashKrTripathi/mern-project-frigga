@@ -2,6 +2,7 @@ import request from 'supertest';
 import { Types } from 'mongoose';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RepoDoc } from '../src/models/Repo.js';
+import { queryDouble } from './queryDouble.js';
 
 /**
  * R5 as a contract, in its own file on purpose.
@@ -50,7 +51,9 @@ beforeAll(() => {
     tokenCount: 100,
     outcome: 'answered'
   });
-  vi.spyOn(Repo, 'findById').mockImplementation((async () => readyRepo) as unknown as typeof Repo.findById);
+  // queryDouble, not a bare async function: /api/repos/:id reads with .select('+lastError'),
+  // and a plain promise has no .select - the route would 500 for the wrong reason.
+  vi.spyOn(Repo, 'findById').mockImplementation((() => queryDouble(readyRepo)) as unknown as typeof Repo.findById);
 });
 
 describe('the chat budget (R5)', () => {

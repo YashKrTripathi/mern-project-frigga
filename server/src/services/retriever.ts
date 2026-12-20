@@ -102,8 +102,15 @@ export async function listIndexedFiles(repoId: Types.ObjectId): Promise<Array<{ 
   return rows.map((row) => ({ filePath: row.filePath, chunks: row.chunks, lines: row.lines }));
 }
 
+export interface ChunkedFileRead {
+  readonly content: string;
+  /** The first and last line actually recovered, so the citation can name a real range. */
+  readonly startLine: number;
+  readonly endLine: number;
+}
+
 /** read_file database fallback, used when the on-disk copy has been cleaned up. */
-export async function readFileFromChunks(repoId: Types.ObjectId, filePath: string): Promise<string | null> {
+export async function readFileFromChunks(repoId: Types.ObjectId, filePath: string): Promise<ChunkedFileRead | null> {
   // `embedding` is select:false on the schema, so it cannot come back from this
   // query even if someone later widens the selection (R4 defence in depth).
   const chunks = await CodeChunk.find({ repoId, filePath })
@@ -112,5 +119,11 @@ export async function readFileFromChunks(repoId: Types.ObjectId, filePath: strin
     .maxTimeMS(10_000)
     .lean<{ startLine: number; endLine: number; content: string }[]>();
   if (chunks.length === 0) return null;
-  return chunks.map((chunk) => `${String(chunk.startLine).padStart(4, ' ')} | ${chunk.content}`).join('\n');
+  const first = chunks[0];
+  const last = chunks[chunks.length - 1];
+  return {
+    content: chunks.map((chunk) => `${String(chunk.startLine).padStart(4, ' ')} | ${chunk.content}`).join('\n'),
+    startLine: first?.startLine ?? 1,
+    endLine: last?.endLine ?? first?.startLine ?? 1
+  };
 }

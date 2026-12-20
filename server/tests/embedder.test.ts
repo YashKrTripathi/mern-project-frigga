@@ -60,7 +60,11 @@ describe('embedTexts', () => {
   it('asks for the model and width the Atlas index was built with', async () => {
     const client = fakeClient((input) => responseFor(input));
     await embedTexts(['one'], client);
-    expect(EMBEDDING_MODEL).toBe('text-embedding-3-small');
+    // The model name is configuration, not a constant (OPENAI_EMBEDDING_MODEL - the college
+    // gateway names its embedding model differently from OpenAI), so only the two promises
+    // the index actually depends on are asserted here: a model is configured, and the width
+    // matches the $vectorSearch index. A wrong width fails every search with an opaque error.
+    expect(EMBEDDING_MODEL.trim().length).toBeGreaterThan(0);
     expect(EMBEDDING_DIMENSIONS).toBe(1536);
   });
 

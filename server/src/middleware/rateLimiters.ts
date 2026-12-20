@@ -18,8 +18,12 @@ function limiterOptions(max: number, windowMs: number, message: string) {
     limit: max,
     standardHeaders: 'draft-7' as const,
     legacyHeaders: false,
-    // WHY: the real client IP is behind a proxy; trusting a spoofable header would let
-    // one caller rotate IPs and never hit the limit at all.
+    // WHY: this check throws ERR_ERL_UNEXPECTED_X_FORWARDED_FOR (a 500) whenever a request
+    // carries X-Forwarded-For while `trust proxy` is off. We keep it off on purpose - the
+    // header is spoofable, so the limiter deliberately identifies callers by req.ip, the
+    // socket address (app.ts, TRUST_PROXY_HOPS). Silencing the validator is a decision
+    // about which side to be safe on, not an oversight: behind a real proxy set the hop
+    // count instead of enabling this check.
     validate: { xForwardedForHeader: false },
     handler: (_request: Request, response: Response): void => {
       response.status(429).json({ error: message, code: 'RATE_LIMITED', retryAfterSeconds: Math.ceil(windowMs / 1000) });

@@ -3,6 +3,7 @@ import { logger } from '../utils/logger.js';
 import { HttpError } from '../utils/httpError.js';
 import { clientSafeMessage } from '../middleware/errorHandler.js';
 import { CodeChunk } from '../models/CodeChunk.js';
+import { Repo } from '../models/Repo.js';
 import type { RepoDoc } from '../models/Repo.js';
 import {
   downloadRepoArchive,
@@ -27,7 +28,59 @@ import { scratchDirectory } from './fileReader.js';
  */
 
 export const CHUNK_STORE_BATCH = 100;
+
+/**
+ * Wall-clock ceiling for one pipeline run.
+ *
+ * WHY it exists even though every stage has its own timeout: stage timeouts bound a
+ * *single* network call, not the whole job. A repository with thousands of chunks makes
+ * hundreds of embedding calls, each legal, and the sum is unbounded - so the one number
+ * an operator can reason about ("no ingest runs longer than 15 minutes") had to be
+ * checked somewhere, and that place is `assertWithinDeadline`, called at every stage
+ * boundary and before every store batch.
+ *
+ * WHY a deadline instead of `AbortSignal.timeout` on the whole run: the stages that do
+ * the damage (writing vectors, saving the Repo row) must not be cut off mid-write. The
+ * deadline is honoured *between* operations, so a batch either happens or does not.
+ */
 export const MAX_INGEST_MS = 15 * 60_000;
+
+/** Client-safe reason stored instead a phantom "pending" state (R10: no internals, no stack). */
+export const INTERRUPTED_BY_RESTART_MESSAGE =
+  'Ingestion was interrupted by a server restart before it finished. Submit the repository again to retry.';
+
+/** Stop a run that has outlived MAX_INGEST_MS; the stage name says where it stopped. */
+function assertWithinDeadline(deadline: number, stage: string): void {
+  if (Date.now() <= deadline) return;
+  throw new HttpError(
+    504,
+    'INGEST_TIMEOUT',
+    `Ingestion took more than ${String(Math.round(MAX_INGEST_MS / 60_000))} minutes and was stopped during ${stage}. Try a smaller repository.`
+  );
+}
+
+/**
+ * Mark repositories that were still `pending` when this process started.
+ *
+ * WHY: a pipeline runs in the background of one process. Kill that process mid-run and
+ * the row stays `pending` forever - the client polls a state machine with no worker
+ * behind it, and (worse) with the unique index on `{url, status: 'pending'}` a fresh
+ * attempt for that URL is now rejected permanently. One update at boot closes both: no
+ * row outlives the process that was working on it.
+ *
+ * WHY `lastError` in the same `$set`: it is `select: false`, so it can only be written
+ * where it is named explicitly - and a `failed` row the user cannot explain is worse
+ * than a `pending` one only for an operator reading logs.
+ */
+export async function reconcileInterruptedIngestion(): Promise<number> {
+  const result = await Repo.updateMany(
+    { status: 'pending' },
+    { $set: { status: 'failed', lastError: INTERRUPTED_BY_RESTART_MESSAGE } }
+  );
+  const marked = result.modifiedCount ?? 0;
+  if (marked > 0) logger.warn({ marked }, 'repositories left pending by a previous run were marked failed');
+  return marked;
+}
 
 export interface IngestDeps {
   readonly fetchImpl?: ArchiveFetcher;
@@ -68,11 +121,18 @@ function embeddingInput(chunk: ChunkDraft): string {
   return `${chunk.filePath} (${chunk.language})\n${chunk.content}`;
 }
 
-async function storeChunks(repo: RepoDoc, drafts: readonly ChunkDraft[], client?: EmbeddingClient): Promise<number> {
+async function storeChunks(
+  repo: RepoDoc,
+  drafts: readonly ChunkDraft[],
+  deadline: number,
+  client?: EmbeddingClient
+): Promise<number> {
   // Re-ingesting replaces the old vectors; nothing else ever deletes them.
   await CodeChunk.deleteMany({ repoId: repo._id });
   let inserted = 0;
   for (let start = 0; start < drafts.length; start += CHUNK_STORE_BATCH) {
+    // The one loop that can run for many minutes, so it is where the guard matters most.
+    assertWithinDeadline(deadline, `indexing chunk ${String(start + 1)} of ${String(drafts.length)}`);
     const group = drafts.slice(start, start + CHUNK_STORE_BATCH);
     const vectors = await embedTexts(group.map(embeddingInput), client);
     const operations = group.map((chunk, index) => ({
@@ -108,19 +168,22 @@ async function markFailed(repo: RepoDoc, error: unknown): Promise<void> {
 /** Run the whole pipeline for one Repo document. Throws after recording the failure. */
 export async function ingestRepo(repo: RepoDoc, deps: IngestDeps = {}): Promise<IngestOutcome> {
   const startedAt = Date.now();
+  const deadline = startedAt + MAX_INGEST_MS;
   const directory = scratchDirectory(String(repo._id));
   try {
     const ref = parseGitHubUrl(repo.url);
     logger.info({ repoId: String(repo._id), owner: ref.owner, repo: ref.repo }, 'ingestion started');
 
     const archive = await downloadRepoArchive(ref, deps.fetchImpl);
+    assertWithinDeadline(deadline, 'downloading the archive');
     const extracted = await extractArchiveToDirectory(archive, directory);
     const { prepared, redactions } = await prepareFiles(extracted);
+    assertWithinDeadline(deadline, 'reading and redacting the files');
 
     const drafts = chunkRepository(prepared);
     if (drafts.length === 0) throw new HttpError(422, 'NO_INDEXABLE_CONTENT', 'No supported text files were found in this repository.');
 
-    const chunkCount = await storeChunks(repo, drafts, deps.client);
+    const chunkCount = await storeChunks(repo, drafts, deadline, deps.client);
 
     repo.status = 'ready';
     repo.fileCount = prepared.length;

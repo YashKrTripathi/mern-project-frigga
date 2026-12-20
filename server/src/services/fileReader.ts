@@ -46,6 +46,13 @@ export interface ReadFileResult {
   readonly content: string;
   readonly truncated: boolean;
   readonly source: 'disk' | 'chunks';
+  /**
+   * The line span actually returned. A citation is a promise to the reader that these
+   * lines were really read, so the range is measured here (where the file is) and not
+   * guessed by the agent.
+   */
+  readonly startLine: number;
+  readonly endLine: number;
 }
 
 async function readFromDisk(directory: string, candidate: string): Promise<ReadFileResult | null> {
@@ -65,7 +72,8 @@ async function readFromDisk(directory: string, candidate: string): Promise<ReadF
   const truncated = lines.length > READ_FILE_MAX_LINES;
   const body = truncated ? `${lines.slice(0, READ_FILE_MAX_LINES).join('\n')}\n[... truncated]` : raw;
   const redacted = neutralizeContextDelimiters(redactSecrets(body));
-  return { filePath: candidate.slice(0, MAX_PATH_ECHO), content: redacted, truncated, source: 'disk' };
+  const lastLine = truncated ? READ_FILE_MAX_LINES : lines.length;
+  return { filePath: candidate.slice(0, MAX_PATH_ECHO), content: redacted, truncated, source: 'disk', startLine: 1, endLine: lastLine };
 }
 
 /**
@@ -80,13 +88,15 @@ export async function readRepoFile(repo: RepoDoc, candidate: string): Promise<Re
   const fromChunks = await readFileFromChunks(repo._id, candidate);
   if (fromChunks === null) throw notFound('No such file in the indexed repository.', 'FILE_NOT_FOUND');
 
-  const truncated = fromChunks.length > READ_FILE_MAX_CHARS;
-  const body = truncated ? `${fromChunks.slice(0, READ_FILE_MAX_CHARS)}\n[... truncated]` : fromChunks;
+  const truncated = fromChunks.content.length > READ_FILE_MAX_CHARS;
+  const body = truncated ? `${fromChunks.content.slice(0, READ_FILE_MAX_CHARS)}\n[... truncated]` : fromChunks.content;
   return {
     filePath: candidate.slice(0, MAX_PATH_ECHO),
     content: neutralizeContextDelimiters(redactSecrets(body)),
     truncated,
-    source: 'chunks'
+    source: 'chunks',
+    startLine: fromChunks.startLine,
+    endLine: truncated ? fromChunks.startLine : fromChunks.endLine
   };
 }
 

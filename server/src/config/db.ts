@@ -61,3 +61,48 @@ export async function disconnectDatabase(): Promise<void> {
 export function databaseReady(): boolean {
   return mongoose.connection.readyState === 1;
 }
+
+/**
+ * Create the indexes the schemas declare.
+ *
+ * WHY this has to exist at all: `autoIndex: false` above (the right setting for
+ * production - it stops every process from racing an index build on first query), and
+ * nothing else in the project ever asked MongoDB for those indexes. A schema that
+ * declares an index which is never created is documentation pretending to be a
+ * constraint: the unique guard in `models/Repo.ts` enforced nothing until this call
+ * was added to the boot sequence.
+ *
+ * WHY `createIndexes` and never `syncIndexes`/`cleanIndexes`: those *drop* every index
+ * the schema does not mention, which would silently delete an Atlas index you built by
+ * hand. Creating is idempotent, dropping is not.
+ *
+ * Throws: the caller decides whether a missing index is fatal. It usually is not - the
+ * API works, only the guard is weaker - but it must never be silent.
+ */
+export async function ensureIndexes(): Promise<string[]> {
+  const ready: string[] = [];
+  for (const name of mongoose.modelNames()) {
+    const model = mongoose.model(name);
+    try {
+      await model.createIndexes();
+      ready.push(name);
+    } catch (error) {
+      throw new Error(
+        `Could not create the indexes declared on "${name}". If the message names an ` +
+          `index-key conflict, an index with the same name but different options already ` +
+          `exists: run db.${model.collection.name}.getIndexes() in Atlas and drop the old ` +
+          `one, then restart.`,
+        { cause: error }
+      );
+    }
+  }
+  logger.info({ models: ready }, 'indexes ensured');
+  return ready;
+}
+
+/** True for MongoDB error 11000 (E11000), the duplicate-key the unique index reports. */
+export function isDuplicateKeyError(error: unknown): boolean {
+  const code = (error as { code?: unknown; cause?: { code?: unknown } } | null)?.code
+    ?? (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return code === 11000;
+}

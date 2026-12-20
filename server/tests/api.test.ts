@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RepoDoc } from '../src/models/Repo.js';
 import type { AgentAnswer } from '../src/services/agent.js';
+import { queryDouble } from './queryDouble.js';
 
 /**
  * The HTTP contract, tested from the socket in: real app, real middleware order, real
@@ -20,7 +21,12 @@ process.env.INGEST_RATE_LIMIT_MAX = '100';
 
 const { createApp } = await import('../src/app.js');
 const { Repo } = await import('../src/models/Repo.js');
-const { runAgent } = await import('../src/services/agent.js');
+// Imported after the process.env lines above on purpose: a static `import` of a value is
+// hoisted, which would load config/env.js with the low vitest.config.ts limits still in
+// place and every request in this file would come back 429. ANSWER_MODEL stays real (the
+// mock below keeps it), so the model is checked against OPENAI_CHAT_MODEL, not a name
+// frozen into this file.
+const { runAgent, ANSWER_MODEL } = await import('../src/services/agent.js');
 const { recordQuery } = await import('../src/services/auditor.js');
 const { ingestRepo } = await import('../src/services/ingester.js');
 const { CodeChunk } = await import('../src/models/CodeChunk.js');
@@ -82,18 +88,17 @@ const agent = vi.mocked(runAgent);
 const audited = vi.mocked(recordQuery);
 
 function findRepo(returns: RepoDoc | null): void {
-  // Cast: Mongoose types findById as a Query, and the controller only ever awaits it.
-  vi.spyOn(Repo, 'findById').mockImplementation((async () => returns) as unknown as typeof Repo.findById);
+  // Cast: Mongoose types findById as a Query; queryDouble is the awaitable-and-chainable shape
+  // a Query actually has, so a `.select('+lastError')` in the controller does not blow up here.
+  vi.spyOn(Repo, 'findById').mockImplementation((() => queryDouble(returns)) as unknown as typeof Repo.findById);
 }
 
 function findRepos(returns: readonly Record<string, unknown>[]): void {
-  const chain = { sort: () => chain, limit: () => chain, lean: async () => returns };
-  vi.spyOn(Repo, 'find').mockImplementation((() => chain) as unknown as typeof Repo.find);
+  vi.spyOn(Repo, 'find').mockImplementation((() => queryDouble(returns)) as unknown as typeof Repo.find);
 }
 
 function findNoPendingIngest(): void {
-  const chain = { lean: async () => null };
-  vi.spyOn(Repo, 'findOne').mockImplementation((() => chain) as unknown as typeof Repo.findOne);
+  vi.spyOn(Repo, 'findOne').mockImplementation((() => queryDouble(null)) as unknown as typeof Repo.findOne);
 }
 
 /** A document can be built without a database; only save() talks to the server. */
@@ -101,6 +106,14 @@ function savingRepo(): void {
   vi.spyOn(Repo.prototype, 'save').mockImplementation(function (this: RepoDoc) {
     return Promise.resolve(this);
   } as unknown as typeof Repo.prototype.save);
+}
+
+/**
+ * Make `save()` fail the way MongoDB fails it. `code` is the only field the code reads
+ * (`isDuplicateKeyError`), so the fixture carries a real 11000 and nothing invented.
+ */
+function saveRejects(error: unknown): void {
+  vi.spyOn(Repo.prototype, 'save').mockImplementation(() => Promise.reject(error) as unknown as ReturnType<typeof Repo.prototype.save>);
 }
 
 beforeEach(() => {
@@ -119,6 +132,16 @@ describe('the app answers without the outside world', () => {
   it('reports liveness and the real database state', async () => {
     const response = await http().get('/api/health').expect('x-request-id', /.+/).expect(200);
     expect(response.body).toMatchObject({ status: 'ok', service: 'reposense-server', database: 'disconnected' });
+  });
+
+  it('answers readiness with 503 while the database is down, liveness still 200', async () => {
+    // The two probes must disagree here: /health must stay 200 (restarting the process
+    // cannot fix Atlas), /readyz must go red so a load balancer stops sending users to an
+    // instance that can only produce 500s. 503, not 500 - a 500 reads as a bug and can
+    // trigger a restart loop instead of a traffic pause.
+    const ready = await http().get('/api/readyz').expect(503);
+    expect(ready.body).toEqual({ ready: false, database: 'disconnected' });
+    await http().get('/api/health').expect(200);
   });
 
   it('sets security headers and never advertises the framework (R10, R12)', async () => {
@@ -204,7 +227,7 @@ describe('POST /api/chat (R5, R6, R7, R9)', () => {
       answer: answered.answer,
       sources: [{ filePath: 'src/auth.ts', startLine: 4, endLine: 16, snippet: answered.sources[0]?.snippet, score: 0.913 }],
       toolsUsed: ['semantic_search'],
-      meta: { model: 'gpt-4o-mini', outcome: 'answered', iterations: 2, tokenCount: 1_240, aiGenerated: true }
+      meta: { model: ANSWER_MODEL, outcome: 'answered', iterations: 2, tokenCount: 1_240, aiGenerated: true }
     });
     expect(response.body.meta.aiGeneratedLabel).toMatch(/AI-generated/);
     expect(response.body.meta.responseTimeMs).toBeGreaterThanOrEqual(0);
@@ -282,7 +305,17 @@ describe('the repository endpoints', () => {
     const response = await http().get(`/api/repos/${String(id)}`).expect(200);
     expect(response.body.repo).toMatchObject({ id: String(id), name: 'octocat/Hello-World', status: 'ready', chunkCount: 84 });
     expect(response.body.audit.queries).toBe(3);
-    expect(response.body.repo.lastError).toBeUndefined(); // select: false, and never a field we send
+    expect(response.body.repo.lastError).toBeUndefined(); // never a field we send, only `error`
+  });
+
+  it('sends the stored failure reason instead of a generic one', async () => {
+    // Regression for the `select: false` bug: `lastError` is hidden from every query unless
+    // asked for, so without `.select('+lastError')` this route showed every failure as the
+    // placeholder "Ingestion failed." and nobody could tell 429 from a bad model name.
+    findRepo({ _id: id, name: 'octocat/Hello-World', status: 'failed', lastError: 'Embedding failed while indexing: the provider answered HTTP 502' } as unknown as RepoDoc);
+    const response = await http().get(`/api/repos/${String(id)}`).expect(200);
+    expect(response.body.repo.error).toContain('HTTP 502');
+    expect(response.body.repo.lastError).toBeUndefined();
   });
 
   it('404s a repository id that matches nothing', async () => {
@@ -294,6 +327,32 @@ describe('the repository endpoints', () => {
     findRepos([]);
     const response = await http().post('/api/repos/ingest').send({ url: 'https://evil.com/octocat/Hello-World' }).expect(400);
     expect(response.body.code).toBe('UNSAFE_INPUT');
+  });
+
+  it('answers the duplicate-key race with the same 400 as its own pre-check, not a 500', async () => {
+    // The handler checks for a pending ingest and *then* saves; two requests for one URL
+    // can both pass the check, and the unique index on {url, status:'pending'} is what
+    // actually stops the second. So the loser arrives here as E11000. The point of the
+    // index is to protect users, which only holds if it returns the documented answer
+    // instead of a 500 the user cannot act on - and no second pipeline may start.
+    findNoPendingIngest();
+    saveRejects(Object.assign(new Error('E11000: duplicate key error'), { code: 11000, keyPattern: { url: 1, status: 1 } }));
+
+    const response = await http().post('/api/repos/ingest').send({ url: 'https://github.com/octocat/Hello-World' }).expect(400);
+    expect(response.body.code).toBe('ALREADY_INGESTING');
+    expect(response.body.error).toContain('already being ingested');
+    expect(vi.mocked(ingestRepo)).not.toHaveBeenCalled();
+  });
+
+  it('does not stretch the duplicate-key rule over a different save failure', async () => {
+    // The pair of the test above: a catch that swallows everything would tell the user
+    // "already ingesting" when the database is down, and the status would never change.
+    findNoPendingIngest();
+    saveRejects(Object.assign(new Error('not authorized on reposense'), { code: 13 }));
+
+    const response = await http().post('/api/repos/ingest').send({ url: 'https://github.com/octocat/Hello-World' }).expect(500);
+    expect(response.body.code).not.toBe('ALREADY_INGESTING');
+    expect(vi.mocked(ingestRepo)).not.toHaveBeenCalled();
   });
 });
 
