@@ -1,7 +1,16 @@
 import type { Request, RequestHandler } from 'express';
-import type { ZodTypeAny, z } from 'zod';
+import type { z } from 'zod';
 import { z as zod } from 'zod';
 import { HttpError } from '../utils/httpError.js';
+
+/**
+ * Any schema, whatever its input and output.
+ *
+ * Zod 4 removed the old `ZodTypeAny` alias; `z.ZodType<unknown>` is its replacement for
+ * a slot that only ever calls `safeParse()` on whatever schema was handed in. Named once
+ * here so the three request parts below stay readable and no `any` enters the boundary.
+ */
+type AnySchema = z.ZodType<unknown>;
 
 /**
  * Zod validation middleware factory (R12 - OWASP input validation, R10).
@@ -17,9 +26,9 @@ export interface ValidatedRequest<Out> extends Request {
 }
 
 interface RequestSchemas {
-  readonly body?: ZodTypeAny;
-  readonly params?: ZodTypeAny;
-  readonly query?: ZodTypeAny;
+  readonly body?: AnySchema;
+  readonly params?: AnySchema;
+  readonly query?: AnySchema;
 }
 
 const REQUEST_PARTS = ['params', 'query', 'body'] as const;

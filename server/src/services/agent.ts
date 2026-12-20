@@ -127,11 +127,15 @@ export function chatClient(): ChatClient {
       const choice = response.choices[0];
       return {
         content: choice?.message?.content ?? '',
-        toolCalls: (choice?.message?.tool_calls ?? []).map((call) => ({
-          id: call.id,
-          name: call.function.name,
-          arguments: call.function.arguments ?? '{}'
-        })),
+        // openai v7 widened a tool call to a union (function | custom). This agent only ever
+        // declares `type: 'function'` tools, so a custom call cannot come back; narrowing on
+        // the discriminant is the honest way to say that - no cast, and an unexpected shape is
+        // dropped rather than read as if it were a function call.
+        toolCalls: (choice?.message?.tool_calls ?? []).flatMap((call) =>
+          call.type === 'function'
+            ? [{ id: call.id, name: call.function.name, arguments: call.function.arguments ?? '{}' }]
+            : []
+        ),
         promptTokens: response.usage?.prompt_tokens ?? 0,
         completionTokens: response.usage?.completion_tokens ?? 0,
         truncated: choice?.finish_reason === 'length'

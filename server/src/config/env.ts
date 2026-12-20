@@ -14,12 +14,17 @@ import { z } from 'zod';
 const originAllowlist = z
   .string()
   .min(1, 'CLIENT_ORIGIN is required (comma-separated list of allowed browser origins)')
+  // The default is declared on the string stage, before the split, because in Zod 4
+  // `.default()` is typed against the output of the stage it sits on (after `.transform()`
+  // that would be `string[]`). Same behaviour either way: the default is an environment
+  // value, so it goes through the same split/trim/validate path as one written in .env.
+  .default('http://localhost:5173')
   .transform((raw) => raw.split(',').map((origin) => origin.trim()).filter((origin) => origin.length > 0))
   .refine((origins) => origins.length > 0, 'CLIENT_ORIGIN must contain at least one origin')
   .superRefine((origins, ctx) => {
     for (const origin of origins) {
       if (!/^https?:\/\/[^\s]+$/i.test(origin)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `CLIENT_ORIGIN entry "${origin}" is not an http(s) origin` });
+        ctx.addIssue({ code: 'custom', message: `CLIENT_ORIGIN entry "${origin}" is not an http(s) origin` });
       }
     }
   });
@@ -37,8 +42,11 @@ const envSchema = z.object({
    * OpenAI values, so an .env that says nothing about them behaves exactly as before.
    * OPENAI_BASE_URL must be the versioned root the SDK appends paths to, e.g.
    * "https://gateway.example.com/v1" - not the full "/chat/completions" URL.
+   * `z.url().trim()` is the Zod 4 form of the old `z.string().trim().url()`; checked on
+   * Zod 4.6.7 that .trim() still runs before the url check, so a value padded with spaces
+   * by an .env file parses instead of stopping the boot.
    */
-  OPENAI_BASE_URL: z.string().trim().url().default('https://api.openai.com/v1'),
+  OPENAI_BASE_URL: z.url().trim().default('https://api.openai.com/v1'),
   OPENAI_CHAT_MODEL: z.string().trim().min(1).default('gpt-4o-mini'),
   /**
    * The embedding model may be swapped only for another 1536-wide one: the Atlas
@@ -47,7 +55,7 @@ const envSchema = z.object({
    * at the first batch instead of poisoning the index.
    */
   OPENAI_EMBEDDING_MODEL: z.string().trim().min(1).default('text-embedding-3-small'),
-  CLIENT_ORIGIN: originAllowlist.default('http://localhost:5173'),
+  CLIENT_ORIGIN: originAllowlist,
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   /** Rate limits are tunable so ops can tighten them and so tests can exercise the 429 path (R5). */
   CHAT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100000).default(30),
