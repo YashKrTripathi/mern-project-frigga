@@ -60,7 +60,7 @@ control is rate limiting, not identity). Everything else follows.
 | `grep -rnE "\beval\(\|new Function\|child_process\|execSync\|require(\|innerHTML\|dangerouslySet" server/src` | **no call sites** |
 | `grep -rnE "dangerouslySetInnerHTML\|innerHTML\|rehype-raw\|document.write\|localStorage\|sessionStorage\|document.cookie" client/src client/*.json` | matches only in comments explaining the prohibition |
 | `grep -rn "rehype-raw" client/package.json` | absent — `react`, `react-dom`, `react-markdown` only |
-| `npm audit --omit=dev` | 4 advisories remaining, all listed and analysed in §4 |
+| `npm audit --omit=dev` | **0 vulnerabilities** (was 4 — the four-major migration closed them; §4) |
 | Real Atlas `$vectorSearch` round-trip, real GitHub download, real OpenAI latency | **not verifiable offline** → RUN CHECKLIST in `README.md` |
 
 The suite needs no network and no database: `github.test.ts` drives a fake fetcher,
@@ -78,14 +78,27 @@ advisories; our own symlink refusal already covered the first, the bump closes i
 the count from 9 advisories to 4. Both verified with the full suite (178 passed) and both
 typechecks. `npm audit fix --force` was deliberately **not** run: it rewrites majors.
 
-| Advisory | Severity | Why it does not currently reach this app | Upgrade path |
-| --- | --- | --- | --- |
-| mongoose `5.7.6–9.11.4` (sanitizeFilter/sanitizeProjection gaps, prototype pollution in update casting) | critical | We never enable `sanitizeFilter` and never build a query from user-supplied *objects*: `express-mongo-sanitize` strips `$`/`.` keys at the boundary, Zod strips unknown keys and enforces the ObjectId grammar, and every write is a schema-typed `create`/`bulkWrite` of server-built fields. Projection safety here comes from an explicit inclusion list, not from `sanitizeProjection` | mongoose **9.13.6** — a major, and the whole family moves together; tracked in `issues.md` |
-| mongodb driver `3.3.3 – 7.9.0-dev` (SRV validation redirect, timeout reply mixing, OIDC host bypass) | critical | Reached only through mongoose; the OIDC item does not apply (SCRAM password auth, no OIDC), and the SRV item only applies if you use the `mongodb+srv://` form, where DNS is already part of your trust path | driver ≥ 7.9.0 stable — **no 6.x release fixes these three**, which is why this row cannot be closed inside mongoose 8 (see the tested dead end below) |
-| zod `<4.6.6` (memory exhaustion on oversized constrained collections) | high | The schemas in this project are small and bounded: no unbounded arrays, `question` ≤ 1000 chars, `url` ≤ 300, body ≤ 1 MB before Zod sees it. The DoS shape needs a huge validated collection | zod 4 — major; `z.ZodIssueCode` usage in `validate.ts`/`env.ts` needs migrating |
-| openai `4.55.0–5.23.2` | high | The advisory is *because it depends on vulnerable zod*; no independent flaw in the calls we make (`embeddings.create`, `chat.completions.create`) | openai ≥ 5.24, gated on the same zod migration |
+**The remaining four were then closed by doing it properly, on purpose, on 2026-12-20**:
+`zod 3.24.1 → 4.6.7`, `openai 4.77.0 → 7.80.0`, `mongoose 8.9.5 → 9.13.6` (which resolves
+`mongodb 7.9.1`, the first stable driver outside the affected range), plus the `engines.node`
+floor at **>= 22.0.0** that openai 7 requires. `npm audit --omit=dev` now reports
+**0 vulnerabilities**, and `.github/workflows/ci.yml` runs the same command with
+`--audit-level=high` as a *blocking* step, so a newly-published advisory fails the build
+instead of arriving in a deploy. The majors were migrated by hand — the code changes they
+forced are in `02-ERRORS-AND-FIXES.md` #17 — because the point of a major bump is that you
+read what broke.
 
-**A dead end that was actually tested.** `npm audit` claims the mongoose/mongodb pair is fixed by
+The four that were open are recorded here as **closed**, with the reasoning that decided how long
+they could stay — the analysis is the useful part, so it is kept rather than deleted:
+
+| Advisory (as measured 2026-12-19) | Severity | Why it did not currently reach this app | Closed by |
+| --- | --- | --- | --- |
+| mongoose `5.7.6–9.11.4` (sanitizeFilter/sanitizeProjection gaps, prototype pollution in update casting) | critical | We never enable `sanitizeFilter` and never build a query from user-supplied *objects*: `express-mongo-sanitize` strips `$`/`.` keys at the boundary, Zod strips unknown keys and enforces the ObjectId grammar, and every write is a schema-typed `create`/`bulkWrite` of server-built fields. Projection safety here comes from an explicit inclusion list, not from `sanitizeProjection` | **mongoose 9.13.6** |
+| mongodb driver `3.3.3 – 7.9.0-dev` (SRV validation redirect, timeout reply mixing, OIDC host bypass) | critical | Reached only through mongoose; the OIDC item does not apply (SCRAM password auth, no OIDC), and the SRV item only applies if you use the `mongodb+srv://` form, where DNS is already part of your trust path | **mongodb 7.9.1**, arriving through mongoose 9 — no 6.x release fixes these three, which is why the row could not be closed inside mongoose 8 |
+| zod `<4.6.6` (memory exhaustion on oversized constrained collections) | high | The schemas in this project are small and bounded: no unbounded arrays, `question` ≤ 1000 chars, `url` ≤ 300, body ≤ 1 MB before Zod sees it. The DoS shape needs a huge validated collection | **zod 4.6.7** |
+| openai `4.55.0–5.23.2` | high | The advisory is *because it depends on vulnerable zod*; no independent flaw in the calls we make (`embeddings.create`, `chat.completions.create`) | **openai 7.80.0**, which depends on the new zod |
+
+**A dead end that was actually tested, and is the reason the row stayed open as long as it did.** `npm audit` claims the mongoose/mongodb pair is fixed by
 `mongoose@8.24.15` — a same-major bump, cheap. It was installed, and `npm audit --omit=dev` still
 reported **4** advisories: that release pulls `mongodb@6.20.0`, and 6.20.0 is inside the affected
 range (`3.3.3 – 7.9.0-dev`), so the "fix" is npm guessing the newest version of the parent package
@@ -94,7 +107,9 @@ rather than a version that closes the advisories. The tree was restored from a b
 **mongoose 8.9.5 / mongodb 6.12.0** — the version the suite (178 tests then, 188 now) was written against.
 **Lesson: run the audit again after applying a proposed fix.** A fix you did not re-measure is a
 version change you made for nothing, and it costs you the match between your lockfile and your
-green suite.
+green suite. That pin then held for a reason — not because 9 was refused, but because closing the
+row meant a real migration (Zod 4 + openai 7 + Node 22 move together), and that was scheduled and
+done as one piece on 2026-12-20 rather than smuggled in as an `audit fix`.
 
 **Residual risk, said plainly:** a same-origin man-in-the-middle who is already inside your
 network is out of scope; a malicious repository can still make the *answer* wrong by writing

@@ -49,7 +49,7 @@ question → POST /api/chat → agent loop (≤5 iterations, tools: semantic_sea
 
 | | |
 | --- | --- |
-| Node.js | **20 or newer** (`engines` says `>=20.0.0`) |
+| Node.js | **22 or newer** (`engines` says `>=22.0.0`) — the floor comes from `openai` 7, which refuses to install on 20; `mongoose` 9 needs ≥ 20.19, and Node 20 is end-of-life. CI builds and tests on 22 and 24 |
 | MongoDB | **Atlas with Atlas Search enabled** — `$vectorSearch` does not exist on a self-hosted community server, and it cannot be emulated. If your Atlas project has no *Search* tab, no cluster there will work |
 | AI provider | any **OpenAI-compatible** endpoint — nothing in the code is OpenAI-specific. This build runs on the college **UniSyncAI gateway**: `OPENAI_BASE_URL=https://unisyncai.dypiu.ac.in:443/v1`, chat model `HINDVI`, embedding model `unisync-embedding`. The key needs a chat model *and* a 1536-wide embedding model; it stays server-side and is never sent to the browser |
 | A GitHub repo to index | public, and start with a small one |
@@ -95,9 +95,11 @@ browser makes no cross-origin request. If you host the API somewhere else, build
 `CLIENT_ORIGIN`.
 
 **One thing that is deliberately not wired:** the server does not serve `client/dist` (no
-`express.static` in `server/src`). For production, host the static build on any static host and
-point it at the API as above, or add the two lines of `express.static` yourself — the project keeps
-the API process free of a filesystem surface it does not need.
+`express.static` in `server/src`) — the API process stays free of a filesystem surface it does not
+need. The serving is done next to it, not inside it: `client/Dockerfile` builds the bundle and puts
+it in **nginx**, and `client/nginx.conf` proxies `/api` to the API container. That is why the client
+can keep `VITE_API_BASE_URL` unset: the browser still talks to one origin, so there is no preflight
+and no wildcard in `CLIENT_ORIGIN`. See **Deploy to production** below.
 
 ### Create the vector index (this step is not optional)
 
@@ -134,6 +136,98 @@ Open **http://localhost:5173**. Other scripts:
 | `npm run audit` | `npm audit --omit=dev` then a high-level audit — **run this after every dependency change** |
 | `node server/scripts/embedding-check.mjs` | ask the gateway whether the embedding model in `.env` actually answers, in four request shapes, plus one chat request as a control. Prints status + vector width, never the key |
 | `npm run docs:docx` | write Word copies of `README.md` + `docs/*.md` into `docs/docx/` (`scripts/md-to-docx.mjs`, no extra packages). Not part of the routine — the repo ships Markdown only |
+
+## Deploy to production
+
+Two containers, one public port. `server/Dockerfile` compiles and runs the API as an unprivileged
+user; `client/Dockerfile` puts the built bundle behind nginx, which is also the only thing that
+reaches the API. Compose wires them together and passes the secrets in from the environment — they
+are never in an image layer or in git.
+
+**1. Get a host and a domain.** Any 1 GB+ Linux box with Docker (Hetzner CX22, DigitalOcean
+Droplet, Fly, Render — anything). Point an A record at it. Node 22+ instead of Docker works too;
+see *Without Docker* below.
+
+**2. Atlas, three settings.**
+- **Network access → IP Access List:** add the host's **egress IP** (`curl -s ifconfig.me` on it).
+  Not `0.0.0.0/0` — that hands anyone the connection string's password. If the host has no fixed IP
+  (PaaS), use the provider's egress ranges and rotate the DB password on a schedule.
+- **Enable backups** (paid on M10+, unavailable on M0 — on M0 run `mongodump` yourself on a cron and
+  copy it off the box; the repositories are re-ingestible, the audit log is not).
+- **Atlas Search → `vector_index`** on `reposense.codechunks`, exactly as in *Create the vector
+  index* above. M0 gives you 3 search indexes and 512 MB of storage; one index is used by this app.
+  A shared Atlas project shares that quota — check `Indexes Used` before you add a second project.
+
+**3. Put the configuration on the host, not in the repo.** Create the environment file next to
+`docker-compose.yml` (Compose reads it automatically for the `${...}` substitutions) with:
+
+```
+MONGODB_URI=            # Atlas → Connect → Drivers → your host IP must be allowlisted first
+OPENAI_API_KEY=         # a key with a spend cap; rotate it if it ever reached a commit
+OPENAI_BASE_URL=        # only if not api.openai.com; versioned root, ends in /v1
+OPENAI_CHAT_MODEL=
+OPENAI_EMBEDDING_MODEL= # must be 1536-wide to match the vector index
+CLIENT_ORIGIN=          # the browser origin, after step 4: https://chat.example.com
+TRUST_PROXY_HOPS=1      # 1 with nginx; 2 once a CDN or a managed LB is in front; never `true`
+```
+
+Everything else has a default worth keeping (`NODE_ENV=production`, `INGEST_TMP_DIR`, the two rate
+limiters, `MAX_REPO_FILES`, `READ_FILE_MAX_BYTES`) — see the env table above.
+
+**4. Build, run, add TLS.**
+
+```bash
+git clone <fork-url> && cd mern-project-frigga
+docker compose build            # first build only; ~2 min
+docker compose up -d            # client publishes ${HTTP_PORT:-8080}:80
+curl -fsS http://127.0.0.1:8080/api/readyz    # {"ready":true,"database":"connected"}
+```
+
+Then put TLS in front of `:8080` and **only then** set `CLIENT_ORIGIN` to the `https://` origin.
+Caddy is the least typing (auto-certificates, one block):
+
+```
+chat.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+With Caddy or a managed load balancer in front, `TRUST_PROXY_HOPS` becomes **2** on the API and
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` in `client/nginx.conf` stays as it is
+(each hop appends its own address; the count must equal the real number of hops, or the chat limiter
+buckets every user as one IP).
+
+**5. Verify the deployment, not just the boot.**
+
+```bash
+curl -fsS https://chat.example.com/api/health          # status ok, environment production
+curl -sS -o /dev/null -w '%{http_code}\n' \
+     https://chat.example.com/api/repos/000000000000000000000000   # 404 = routing works
+curl -sS -X POST https://chat.example.com/api/chat -H 'content-type: application/json' \
+     -d '{"repoId":"<a ready repo id>","question":"What does the entry point do?"}'   # answered + sources
+curl -sS -X POST https://chat.example.com/api/chat -H 'content-type: application/json' \
+     -d '{"repoId":"nope","question":"x"}'              # 400 INVALID_REQUEST, no stack, no paths
+```
+
+In the browser: index a small public repo, ask one question it can answer and one it cannot — the
+second must refuse with the `insufficient_context` sentence and no citations. That refusal is the
+feature; if it invents an answer, something is wrong with retrieval, not the prompt.
+
+**6. Roll forward, roll back.** `docker compose build` then `up -d` is the deploy; a bad build is
+undone by `docker compose down && git checkout <good-sha> && docker compose up -d --build`. The
+container writes nothing persistent except inside `/tmp` (tmpfs, 512 MB, disposable) — the state that
+matters is in Atlas, so a rollback never orphans data. Logs: `docker compose logs -f server`
+(pino, JSON, one line per request with a duration, no bodies, no keys).
+
+**Without Docker:** `npm ci && npm run build`, then run `node server/dist/index.js` under systemd or
+`pm2` with the same environment, and serve `client/dist` with the same
+[`client/nginx.conf`](client/nginx.conf) — change `set $reposense_api http://server:4000;` to
+`http://127.0.0.1:4000;`. Keep `TRUST_PROXY_HOPS=1`.
+
+**Not verified here, said plainly:** the two images have not been built in this checkout (no Docker
+daemon was running when they were written), and GitHub Actions has not run `ci.yml` yet — the first
+push to `main` is what tells you whether the CI boot gate passes on a Linux runner. Everything else
+above is the same path that was walked locally against real Atlas, real GitHub and real model calls.
 
 ## RUN CHECKLIST — do this once, by hand
 
@@ -236,16 +330,20 @@ of the question, tools used, latency, token count, outcome. Nothing expires on a
 npm run audit
 ```
 
-Open advisories at build time — **4** (`npm audit --omit=dev`): 2 critical (`mongoose` 8.9.5 → its
-`mongodb` driver) and 2 high (`zod` 3.24.1 → `openai` 4.77.0). Each is analysed with exploitability
-notes and an upgrade path in [`docs/03-SECURITY.md`](docs/03-SECURITY.md) §4. Two were closed during
-the build (`adm-zip` → 0.6.1, `express` → 4.22.3, taking 9 advisories down to 4).
-`npm audit fix --force` is **not** used here: it rewrites majors (mongoose 9, zod 4, express 5), the
-suggested same-major "fix" (`mongoose@8.24.15`) was installed, re-audited and turned out **not** to
-close the advisories, and the pins the suite (178 tests at that point, 188 now) was written against
-were restored. If you do
-upgrade, run `npm run test` **and** `npm run audit` afterwards — a version bump you did not re-audit
-is a change you made for nothing.
+Open advisories at build time — **0** (`npm audit --omit=dev`). It was 9, then 4, then 0:
+`adm-zip` → 0.6.1 and `express` → 4.22.3 closed the first five cheaply, and
+**mongoose 9.13.6 (→ mongodb driver 7.9.1) + zod 4.6.7 + openai 7.80.0** closed the remaining four,
+which could not be closed inside the old majors. What those four majors broke in our own code is
+[`docs/02-ERRORS-AND-FIXES.md`](docs/02-ERRORS-AND-FIXES.md) #17; the exploitability analysis that
+decided how long each one was allowed to stay open is
+[`docs/03-SECURITY.md`](docs/03-SECURITY.md) §4.
+
+`npm audit fix --force` is still **not** used here: it rewrites majors without telling your type
+checker or your tests, and the cheap-looking same-major "fix" (`mongoose@8.24.15`) was installed,
+re-audited and turned out **not** to close anything. `.github/workflows/ci.yml` runs
+`npm audit --omit=dev --audit-level=high` as a blocking step, so a new advisory fails CI rather than
+riding a deploy. If you do upgrade, run `npm run test` **and** `npm run audit` afterwards — a version
+bump you did not re-audit is a change you made for nothing.
 
 ## Tests
 

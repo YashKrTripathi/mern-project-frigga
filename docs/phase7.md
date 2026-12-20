@@ -101,15 +101,35 @@ boundary. Documented in the README rather than left implied.
 | Build | `npm run build` | server `tsc` exit 0; client `✓ built in 1.40s`, 195 modules; re-run after §16 → exit 0, `✓ built in 3.26s`, `index.html 0.80 kB`, `css 15.76 kB (3.99 gzip)`, `js 285.19 kB (89.67 gzip)` |
 | Tests | `npm run test` | **178 passed / 9 files**, 4.4 s, exit 0 at Phase 7's close; re-run after the live gateway run → **181 passed / 9 files**, 7.3 s, exit 0; re-run after the production-readiness fixes (`02-ERRORS-AND-FIXES.md` §16) → **188 passed / 10 files**, exit 0 |
 | Types | `npm run typecheck` (server + client) | exit 0, no `any`, no `@ts-ignore` |
-| Deps | `npm audit --omit=dev` | 4 (2 critical, 2 high) — analysed, not silenced |
+| Deps | `npm audit --omit=dev` | 4 (2 critical, 2 high) — analysed, not silenced; re-measured 2026-12-20 after the four-major migration → **0 vulnerabilities** |
 | No code-exec sinks | grep for `eval(`, `new Function`, `child_process`, `execSync`, dynamic `require(` in `server/src` | no call sites |
 | No HTML sinks | grep for `dangerouslySetInnerHTML`, `innerHTML`, `rehype-raw`, `document.write` in `client/` | comments only |
 | Client deps | `client/package.json` runtime | `react`, `react-dom`, `react-markdown` |
 | Lockfile integrity | `npm ci` | succeeds from the committed `package-lock.json` |
+| Boot gate (the one CI runs) | `MONGODB_URI='' OPENAI_API_KEY='' NODE_ENV=production node server/dist/index.js` | exits **1** before listening, naming the missing variable — the compiled artifact cannot serve traffic without its configuration |
+| Secret not in the bundle | grep of `client/dist` for `sk-` / the Atlas password | absent (nothing was ever inlined; `VITE_API_BASE_URL` is not set at build time) |
 
-**Not verified by me:** the rendered page (I cannot see pixels — open `http://localhost:5173` with
-`npm run dev` and tell me what looks wrong) and the live path against Atlas/GitHub/OpenAI, which
-needs the student's own credentials. Both are the RUN CHECKLIST's job.
+**Live path, verified 2026-12-20 against the real services** (Atlas M0 + GitHub + the OpenAI-compatible
+gateway the college provides), on the compiled production artifact, after the four-major migration:
+
+| Live check | Result |
+| --- | --- |
+| `GET /api/health`, `GET /api/readyz` | 200, `environment: "production"`, `database: "connected"`; `readyz` returns 503 (not 200) when the URI is pointed at a dead host — the signal a load balancer needs |
+| Atlas `$vectorSearch` | index `reposense.codechunks.vector_index` built and **READY / queryable**, 1,609 chunks embedded with `text-embedding-3-small` |
+| `POST /api/chat`, answerable question | `outcome: "answered"`, `iterations: 4`, `toolsUsed: ["semantic_search","list_files","read_file"]`, cited `server/db.js:1-51`; the quoted code contained `[REDACTED]` where the repository has a real `process.env.DB_PASSWORD` — ingest-time redaction survives all the way into the answer |
+| `POST /api/chat`, unanswerable question | `outcome: "insufficient_context"`, the refusal text, zero invented citations |
+| Malformed input | `400 INVALID_REQUEST` for a non-ObjectId `repoId`, for a body containing `{"$ne":null}`, and for an over-length `question` — the request never reaches the model |
+| Rate limiter | not hammered live on purpose (30 real model calls to prove a header); covered by `rateLimit.test.ts` and observed as `429` + `Retry-After` in the pre-production smoke run. The knobs are in `docker-compose.yml` |
+
+**Still not verified by me:** the rendered page — I cannot see pixels, so open it and tell me what
+looks wrong (the RUN CHECKLIST in `README.md` is written for exactly that read-once pass). The live
+path above *is* now verified, which is a change from the first version of this paragraph: it used to
+say the live path was untested because it needed credentials the student had to supply. Those
+credentials arrived, the checklist was run against them, and the results are the table above.
+Two things it did not cover, said plainly: the two Docker images have not been built here (the
+Docker daemon was not running when this was written, so `docker compose build` is the student's
+first command, not a claim I am making), and GitHub Actions has not executed `ci.yml` — no push has
+run through it yet.
 
 ## 5. Errors hit in this phase
 
@@ -151,7 +171,10 @@ needs the student's own credentials. Both are the RUN CHECKLIST's job.
 | Refusal instead of invention | `INSUFFICIENT_CONTEXT_MESSAGE`, 5 exact-string tests |
 | Pinned deps, committed lockfile, no `eval` | three `package.json`s, one `package-lock.json`, greps in `03-SECURITY.md` §3 |
 | Docs a stranger can run the project from | `README.md` + `docs/00`–`04` + `phase1`–`7` |
-| Everything verified, not asserted | §4 above; the four open advisories are in `03-SECURITY.md` §4 |
+| Everything verified, not asserted | §4 above, including the live run; the four advisories that were open are closed and recorded in `03-SECURITY.md` §4 |
 
-Open items deliberately left for the student: run the RUN CHECKLIST with a real Atlas URI and key,
-and read the page once. Both are in `README.md`.
+The RUN CHECKLIST in `README.md` has now been walked end to end with real credentials (see the live
+table in §4). What is genuinely left for the student, because only their machine and their accounts
+can do it: build and run the two images (`docker compose up`, first command in the deploy steps in
+`README.md`), watch the first Actions run on GitHub, delete the stale `failed` repository row left
+behind by an early bad URL, and read the rendered page once.

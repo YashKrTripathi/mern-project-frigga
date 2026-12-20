@@ -413,6 +413,69 @@ claim in it — mine named a constant that no file imported.
 
 ---
 
+### 17. [MEDIUM] Four majors at once: what migrating Zod 4, openai 7 and Mongoose 9 actually cost
+
+Not a bug in the original sense — a debt that had a price list, and the invoice arriving in five
+places at once. `03-SECURITY.md` §4 recorded four production advisories that could only be closed by
+major bumps (mongoose → 9.13.6 for a driver ≥ 7.9.0, zod → 4.6.6+, openai → ≥ 5.24, and openai's own
+Node floor). Doing them together was the honest option: they share a test run, and a lockfile that
+moves one major at a time still has to be re-verified four times.
+
+**a. `z.ZodTypeAny` no longer exists.** `middleware/validate.ts` typed its helper as
+`z.ZodTypeAny`. Zod 4 removed it. `type AnySchema = z.ZodType<unknown>` is the replacement, and it
+took a minute of reading the error to write that instead of `as any` — which would have typechecked
+and silently stopped validating anything, because the helper's whole job is to hand a schema to
+`.parse()` and trust the result type.
+
+**b. `.default()` stopped being position-neutral.** Zod 3 let `z.string().default('x').trim()` sit in
+any order; Zod 4 evaluates the chain left to right, so a default added *after* a transform never
+passes through it. The origin allowlist needed `.default(...)` *before* `.transform(...)`, otherwise
+the "empty means same-origin" default arrives already-transformed-or-not depending on which branch
+built it.
+
+**c. `z.ZodIssueCode` in the custom-issue path.** `ctx.addIssue({ code: z.ZodIssueCode.custom, ... })`
+→ `ctx.addIssue({ code: 'custom', ... })` in both `validate.ts` and `config/env.ts`, which is where
+every configuration error message in this project comes from. A missed one here is a crash inside the
+error handler — the worst place in the app to crash, because it is what runs when your `.env` is
+wrong.
+
+**d. openai 7's tool-call parameter became a union.** `ChatCompletionMessageToolCall` is now
+`ChatCompletionMessageFunctionToolCall | ChatCompletionMessageCustomToolCall`, so `call.function` is
+not on the type any more. The agent loop feeds the model `tools`, never `custom tools`, so
+`flatMap(call => call.type === 'function' ? [call] : [])` before the map is both the type fix and the
+accurate description of what this server can receive.
+
+**e. `engines.node` had to move to >= 22.0.0**, because openai 7 declares it. Not a code change, but
+a deployment constraint: an image or a host still on Node 20 fails at install time.
+
+**Verified after, not before:** `npm run typecheck` exit 0, `188 passed / 10 files`, `npm run build`
+exit 0, `npm audit --omit=dev` → **0 vulnerabilities**, plus a live answered query and a live refusal
+against real Atlas and real model calls. **Lesson: the version bump is the cheap half. The expensive
+half is knowing which of your own idioms the major removed** — and the answer is always "the ones
+that were convenient", like naming a type after the thing you were too lazy to type.
+
+### 18. [HIGH] An absolute scratch directory made ingestion write where the reader would never look
+
+Found by writing the Dockerfile, not by running the app. The image sets
+`INGEST_TMP_DIR=/tmp/reposense` (RAM-backed, sized, disposable). `fileReader.ts` computed that base
+two different ways: `repoDirectory()` and the delete guard used
+`path.resolve(process.cwd(), env.INGEST_TMP_DIR)` → `/tmp/reposense`, but `scratchDirectory()` used
+`path.join(process.cwd(), env.INGEST_TMP_DIR, repoId)` → **`/app/tmp/reposense/<id>`**. `path.join`
+does not treat a leading `/` in a later segment as absolute; `path.resolve` does.
+
+So with an absolute value: the ingester extracts and redacts into `/app/tmp/...` (which the
+unprivileged container user cannot even create — `/app` is root-owned), stores that path in
+`Repo.storagePath`, and `read_file` then looks under `/tmp/reposense/...` and finds nothing. A
+relative `INGEST_TMP_DIR` — the default `.reposense-tmp`, and every value used during development —
+makes `join` and `resolve` agree, which is why 188 tests never saw it.
+
+**Fix:** one `scratchRoot()` function, used by all three call sites, with the reason in its comment.
+The containment checks are unchanged; the point is that the *root* is now computed once, so the two
+spellings of `INGEST_TMP_DIR` mean the same directory. **Lesson: whenever the same path is derived in
+two places, one of them is a bug waiting for a configuration you have not tried.** Relative-only
+configuration is untested configuration — the container's absolute path was the first input that
+distinguished the two code paths.
+
 ## How to tell what broke
 
 The order matters: cheapest and most local first, so you never edit code that was never wrong.

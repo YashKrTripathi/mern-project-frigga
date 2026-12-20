@@ -150,10 +150,46 @@ Full evidence, threat model and the test that proves each line: `03-SECURITY.md`
 
 * **Development** — `npm run dev` (concurrently): API on `:4000`, Vite on `:5173` proxying
   `/api`. The browser stays same-origin, so the CORS allowlist never needs widening.
-* **Single host** — `npm run build`, then serve `client/dist` from Express behind HTTPS; the
-  relative `/api` paths keep working and `CLIENT_ORIGIN` becomes the site's own origin.
+* **Containers (the production shape, and what `docker-compose.yml` builds)** — two images, one
+  public port. `server/Dockerfile` is multi-stage (`node:22-alpine`: build with devDependencies,
+  `npm prune --omit=dev`, run as `USER node`) and its `HEALTHCHECK` asks `/api/readyz`, because
+  "the process is up" is not "it can serve". `client/Dockerfile` builds the Vite bundle and serves
+  it from `nginx:1.27-alpine` with `client/nginx.conf`, which proxies `/api` to
+  `http://server:4000` on a private network. Only nginx publishes a port; the API is `expose`d, not
+  published, so nothing can reach it from outside except through the same origin.
+* **Single host without Docker** — `npm run build`, run `node server/dist/index.js` under systemd or
+  `pm2`, and serve `client/dist` with the same `client/nginx.conf` (`set $reposense_api` becomes
+  `http://127.0.0.1:4000;`). `TRUST_PROXY_HOPS=1`.
 * **Split** — API on a Node host, client on a static host; then set `VITE_API_BASE_URL` at
   build time and add the client origin to `CLIENT_ORIGIN`. Nothing else changes.
+
+**The server never serves static files, on purpose.** There is no `express.static` anywhere in
+`server/src`. One process holding both the page and the API means one bug in either reaches the
+other's secrets, and the OpenAI key lives in the API process. The cost is one nginx config; the
+gain is that the thing the whole internet touches is a directory of immutable files.
+
+Keeping **one origin** is what lets `VITE_API_BASE_URL` stay empty (the client fetches relative
+`/api`) and `CLIENT_ORIGIN` stay a one-item allowlist — two independent brakes on a request from
+somewhere else. `TRUST_PROXY_HOPS` must equal the real hop count: **1** with nginx in front, **2**
+once a CDN or a managed load balancer is added, never `true`. Step-by-step commands are in
+`README.md` → *Deploy to production*.
+
+## 7. Versions, and why the floor is where it is
+
+| Piece | Version | Constraint that fixes it |
+| --- | --- | --- |
+| Node (runtime, CI matrix, `engines`) | **≥ 22** (CI also runs 24) | `openai` 7 requires ≥ 22; Node 20 is end-of-life |
+| TypeScript | 5.7.2 | — |
+| Express | 4.22.3 | 4.21.2 pulled vulnerable `body-parser` / `path-to-regexp` / `qs` |
+| Mongoose → mongodb driver | **9.13.6 → 7.9.1** | no 6.x driver release closes its advisories; 7.9.1 is the first stable one outside the affected range |
+| Zod | **4.6.7** | `< 4.6.6` had an open advisory; `openai` ≥ 7 also depends on Zod 4 |
+| openai SDK | **7.80.0** | ≤ 5.23.2 depended on the vulnerable Zod |
+| Client runtime | `react`, `react-dom`, `react-markdown` | no `rehype-raw`, nothing else (R10/R12) |
+| Atlas | M0 free tier | 512 MB storage, **3** search indexes shared per project, `vector_index` = 1 |
+
+Every version is an exact pin and the lockfile is committed; `npm audit --omit=dev` is **0** and CI
+runs it as a blocking step. The migrations that produced this table are `02-ERRORS-AND-FIXES.md` #17
+(four majors at once) and the dependency history in `03-SECURITY.md` §4.
 
 Not built, deliberately: authentication (there is nothing personal to protect — R11), queues
 (ingestion runs in-process behind a 5/hour limiter), WebSockets (a 3 s poll while a repository
