@@ -1,0 +1,92 @@
+# Production composition: the nginx-fronted client and the API, nothing else.
+#
+# Run from the repository root:
+#   docker compose build
+#   docker compose up -d
+#   curl -fsS http://127.0.0.1:8080/api/readyz
+#
+# Configuration comes from the environment, exactly as the app expects it: `docker compose`
+# reads the ordinary environment file in this folder for the ${...} substitutions below, so
+# the secrets stay out of this file and out of every image layer. Nothing here carries a
+# credential, which is the only reason this file is safe to commit (R5).
+
+name: reposense
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: reposense-server:local
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      MONGODB_URI: ${MONGODB_URI}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4o-mini}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      # The browser talks to nginx, not to this container, so the allowlist is nginx's
+      # public origin - not localhost, and not the API's own address.
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://localhost:8080}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # One hop: nginx. It matches client/nginx.conf, which is the only thing that adds
+      # X-Forwarded-For. Getting this wrong in the permissive direction turns the chat
+      # rate limiter into a global limiter, because every client arrives as nginx's IP.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      CHAT_RATE_LIMIT_MAX: ${CHAT_RATE_LIMIT_MAX:-30}
+      CHAT_RATE_LIMIT_WINDOW_MS: ${CHAT_RATE_LIMIT_WINDOW_MS:-60000}
+      INGEST_RATE_LIMIT_MAX: ${INGEST_RATE_LIMIT_MAX:-5}
+      INGEST_RATE_LIMIT_WINDOW_MS: ${INGEST_RATE_LIMIT_WINDOW_MS:-3600000}
+      INGEST_TMP_DIR: /tmp/reposense
+      READ_FILE_MAX_BYTES: ${READ_FILE_MAX_BYTES:-163840}
+    # No `ports:` on purpose. Only nginx publishes a socket; the API is reachable from the
+    # host network namespace for health checks, not from the internet, so helmet, CORS and
+    # the rate limiters are never the outer wall - nginx is.
+    expose:
+      - "4000"
+    volumes:
+      # Ingestion scratch space (download, extract, redact, chunk) that must survive no
+      # restart and must never fill a real disk: a repository is capped at 50 MB by the
+      # pipeline itself, so 512 MB of RAM-backed tmpfs is generous headroom. /tmp and not
+      # /tmp/reposense because a tmpfs mounted on a path the image already created would
+      # be owned by root, and the process runs as uid 1000 - it has to make the directory
+      # itself, which a 1777 tmpfs lets it do.
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 536870912
+    security_opt:
+      - no-new-privileges:true
+    networks: [internal]
+    healthcheck:
+      # The image already declares this; it is repeated for the same reason a lockfile is
+      # repeated: so `docker compose up` gates `client` on a real readiness signal even if
+      # someone edits the image's own HEALTHCHECK away.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4000/api/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    image: reposense-client:local
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      # The one public socket. Put a TLS-terminating proxy (Caddy/nginx/managed load
+      # balancer) in front of this in a real deployment and raise TRUST_PROXY_HOPS to 2.
+      - "${HTTP_PORT:-8080}:80"
+    security_opt:
+      - no-new-privileges:true
+    networks: [internal]
+
+networks:
+  internal:
+    driver: bridge

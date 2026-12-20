@@ -8,3 +8,7 @@ uploads/
 .reposense-tmp/
 *.log
 .DS_Store
+
+# Another tool's working directory (its task files and its own copy of the development
+# log). Useful on disk, not part of the repository.
+.code0/

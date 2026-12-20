@@ -1,0 +1,33 @@
+# What never enters a build context, and why.
+#
+# node_modules / dist: rebuilt inside the image. Copying a host node_modules in is the
+# classic "works on my machine" bug - it carries host-platform binaries (the Windows
+# rollup .node file) into a Linux image.
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+
+# Secrets and host state. The image gets its configuration from the environment at
+# runtime (R5), never from a baked-in file: a COPY of an environment file would put the
+# Atlas password and the API key into an image layer anyone could pull apart.
+.env
+.env.*
+!.env.example
+.reposense-tmp
+uploads
+*.log
+.git
+.gitignore
+.code0
+.vscode
+.idea
+
+# Docs and tests are not needed to serve a request; leaving them out keeps the runtime
+# layer small and gives nobody a map of the internals inside the container.
+docs
+README.md
+*.md
+.github
+scripts
