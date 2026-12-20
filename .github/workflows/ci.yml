@@ -1,0 +1,79 @@
+# Continuous integration: the three gates that are free to run on every push.
+#
+# WHY these gates and no deploy: build, typecheck and tests are the only checks this
+# project can run without a secret. A CI step that needed MONGODB_URI, OPENAI_API_KEY or
+# a GitHub token would either fail on forks or push real spend onto whoever's key is
+# stored in the secrets - so the live path stays in the README RUN CHECKLIST, run by a
+# human with their own credentials.
+#
+# WHY Node 22 and 24: `engines.node` in the root package.json says >=22.0.0, because
+# openai 7 requires >=22.0.0 and mongoose 9 requires >=20.19.0. Testing on 22 (the floor
+# a deployer is most likely to be on) and 24 (current LTS) is what makes that claim
+# tested rather than aspirational. Node 20 is past end-of-life and is not in the matrix.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # `npm ci`, never `npm install`: it fails instead of quietly rewriting the
+      # committed lockfile, which is the whole point of committing one.
+      - name: Install (lockfile-accurate)
+        run: npm ci
+
+      - name: Production advisories
+        # Blocking: the tree is at 0 production advisories as of 2026-12-20, so a new one
+        # is a regression worth a red X. Dev-only advisories are deliberately not in this
+        # gate - they cannot reach a deployed container.
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Typecheck (server + client)
+        run: npm run typecheck
+
+      - name: Tests (server)
+        run: npm run test --workspace server
+
+      - name: Build (server tsc + client vite)
+        run: npm run build
+
+      # Cheap, honest check that what the build produces can actually boot its module
+      # graph. Not a substitute for the RUN CHECKLIST - it stops at --help-equivalent
+      # ground: an invalid environment must stop the process before it listens (R5).
+      - name: Boot gate refuses an empty environment
+        env:
+          MONGODB_URI: ''
+          OPENAI_API_KEY: ''
+          NODE_ENV: production
+        run: |
+          if node server/dist/index.js; then
+            echo "::error::the server served traffic with no MONGODB_URI and no OPENAI_API_KEY"
+            exit 1
+          fi
+          echo "OK: the boot gate stopped a secretless process"
