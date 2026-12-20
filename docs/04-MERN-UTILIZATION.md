@@ -28,11 +28,12 @@ deliberately left alone, so the trade-off is visible rather than implied.
 ## 2. Express — used as a policy layer
 
 * **Middleware order is the security design**, not plumbing: `disable('x-powered-by')` →
-  `trust proxy = false` → `helmet` → `cors(allowlist)` → `express.json({limit:'1mb'})` →
+  `trust proxy = env.TRUST_PROXY_HOPS` (`0`, i.e. believe the socket address only) → `helmet` →
+  `cors(allowlist)` → `express.json({limit:'1mb'})` →
   `mongoSanitize` → `requestId` → `accessLog` → routers → `notFound` → `errorHandler`. Each
   position is argued in `00-ARCHITECTURE.md` §2.
-* **One router per resource** (`/api/health`, `/api/repos`, `/api/chat`), each of which is three
-  lines: limiter, `validate()`, handler.
+* **One router per resource** (`/api/health` + `/api/readyz`, `/api/repos`, `/api/chat`), each of
+  which is three lines: limiter, `validate()`, handler.
 * **`validate()` as a route-level guard** rather than `if` checks inside handlers, plus
   `readValidated(req, part)` which *refuses* to hand back data for a part nobody validated
   (`500 NOT_VALIDATED`). Express's `req` is the only place untrusted data lives, so that is where

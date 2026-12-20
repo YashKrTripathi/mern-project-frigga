@@ -47,7 +47,7 @@ CodeChunk.insertMany   100 per batch; Repo.status → ready | failed        inge
 | Embeddings are batched at 100 with 4 exponential retries and a client-safe 502 | A provider 429 is not a server crash, and the client must never see the provider's error text (R10). |
 | `ingestRepo(repo, deps)` takes injectable fetch/embed/store functions | The whole pipeline is testable without the network or a database — that is why 97 tests run in well under a second. |
 | Status is written on every transition; failures set `failed` + `lastError` and never throw at the socket | The client polls. A repository that died at minute 3 must say so instead of spinning forever. |
-| `MAX_INGEST_MS` = 15 min wall-clock guard | A hostile or enormous repository cannot occupy the process indefinitely. |
+| `MAX_INGEST_MS` = 15 min wall-clock guard, checked between operations | A hostile or enormous repository cannot occupy the process indefinitely. (Written here as an intention; `assertWithinDeadline()` made it real later — `02-ERRORS-AND-FIXES.md` §16e. Between operations, never mid-`bulkWrite`, so a timeout can't leave half a batch stored.) |
 
 ## Security rules satisfied in this phase
 

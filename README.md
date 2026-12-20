@@ -8,17 +8,27 @@ RepoSense downloads a repository, redacts any secrets inside it, chunks it, embe
 to look inside that one repository. The whole thing is MERN: MongoDB + Express + React + Node, no
 side vector database, no queue, no auth.
 
-* 178 tests, `npm run build` / `npm run typecheck` clean
+* 188 tests, `npm run build` / `npm run typecheck` clean
 * 11 server runtime dependencies, 3 client runtime dependencies, all pinned
 * Retrieval is server-side `$vectorSearch`; **embedding vectors never leave the database**
 * Retrieved code is treated as untrusted data, secret patterns are redacted *before* storage,
   archives are checked for Zip-Slip / symlinks / zip bombs, and the answer is rendered as markdown
   with raw HTML disabled
+* One dark theme, built from semantic colour tokens in a single `client/tailwind.config.js`; the
+  earlier light theme is kept for comparison in [`design/theme-light/`](design/README.md) and is not
+  part of the build
 
 Docs: [architecture](docs/00-ARCHITECTURE.md) · [theory](docs/01-PROJECT-THEORY.md) ·
 [errors & fixes](docs/02-ERRORS-AND-FIXES.md) · [security](docs/03-SECURITY.md) ·
-[MERN utilization](docs/04-MERN-UTILIZATION.md) · build log [phase1](docs/phase1.md)…[phase7](docs/phase7.md)
-— Word copies of all of these are in [docs/docx](docs/docx), regenerated with `npm run docs:docx`.
+[MERN utilization](docs/04-MERN-UTILIZATION.md) ·
+[what Code0 was used for](.code0/docs/CODE0-DEVELOPMENT-LOG.md) (Markdown, with a Word copy beside
+it — Code0's own documents live in `.code0/docs/`) ·
+build log [phase1](docs/phase1.md)…[phase7](docs/phase7.md) ·
+[the archived light theme](design/README.md).
+
+Project docs are Markdown only: `docs/docx/` and the Figma prompt doc were deleted. `npm run
+docs:docx` still exists (`scripts/md-to-docx.mjs`, no extra packages) if a Word copy is ever needed
+again.
 
 ---
 
@@ -29,7 +39,7 @@ https://github.com/owner/repo
    → validate URL (exact pattern, no other host, no redirects)
    → download archive → safe extract (Zip-Slip, symlink, size budgets)
    → allowlist file types → REDACT secrets → chunk 800/100 with line numbers
-   → embed (text-embedding-3-small) → MongoDB Atlas
+   → embed in batches of 100 ($OPENAI_EMBEDDING_MODEL, dimensions 1536) → MongoDB Atlas
 
 question → POST /api/chat → agent loop (≤5 iterations, tools: semantic_search, read_file,
            list_files) → answer + [1]-style citations + toolsUsed[] → React, no raw HTML
@@ -41,7 +51,7 @@ question → POST /api/chat → agent loop (≤5 iterations, tools: semantic_sea
 | --- | --- |
 | Node.js | **20 or newer** (`engines` says `>=20.0.0`) |
 | MongoDB | **Atlas with Atlas Search enabled** — `$vectorSearch` does not exist on a self-hosted community server, and it cannot be emulated. If your Atlas project has no *Search* tab, no cluster there will work |
-| OpenAI key | needs access to `gpt-4o-mini` and `text-embedding-3-small`. Server-side only; never sent to the browser |
+| AI provider | any **OpenAI-compatible** endpoint — nothing in the code is OpenAI-specific. This build runs on the college **UniSyncAI gateway**: `OPENAI_BASE_URL=https://unisyncai.dypiu.ac.in:443/v1`, chat model `HINDVI`, embedding model `unisync-embedding`. The key needs a chat model *and* a 1536-wide embedding model; it stays server-side and is never sent to the browser |
 | A GitHub repo to index | public, and start with a small one |
 
 ## Setup
@@ -58,12 +68,21 @@ Fill in `server/.env` (the server reads it with `dotenv` from its own working di
 | --- | --- | --- | --- |
 | `MONGODB_URI` | **yes** | – | Atlas connection string, database `reposense` |
 | `OPENAI_API_KEY` | **yes** | – | never logged, never in a response, never in the client bundle |
+| `OPENAI_BASE_URL` | no | `https://api.openai.com/v1` | the **versioned root** the SDK appends paths to — `https://unisyncai.dypiu.ac.in:443/v1`, not the full `/chat/completions` URL |
+| `OPENAI_CHAT_MODEL` | no | `gpt-4o-mini` | the model that writes the answer — this build sets **`HINDVI`** |
+| `OPENAI_EMBEDDING_MODEL` | no | `text-embedding-3-small` | **must be a 1536-wide model**: the Atlas vector index is built at 1536 (`docs/atlas-vector-search-index.json`) and `embedder.ts` refuses any other width on the first batch — this build sets **`unisync-embedding`** |
+
+The three defaults above are OpenAI's own names, so the app works with a plain OpenAI key too. With
+the college gateway all three are set in `.env` at once, and the gateway — not the SDK — decides
+which model names exist. `node server/scripts/embedding-check.mjs` asks the gateway, in about two
+seconds and without spending an ingestion, whether the embedding model named in `.env` really answers.
 | `PORT` | no | `4000` | |
 | `NODE_ENV` | no | `development` | `production` makes errors generic and disables the dev origin default |
 | `CLIENT_ORIGIN` | no | `http://localhost:5173` | CORS allowlist, comma-separated origins |
 | `LOG_LEVEL` | no | `info` | pino level |
 | `CHAT_RATE_LIMIT_MAX` / `..._WINDOW_MS` | no | `30` / `60000` | R5: 30 questions per minute |
 | `INGEST_RATE_LIMIT_MAX` / `..._WINDOW_MS` | no | `5` / `3600000` | R5: 5 ingestions per hour |
+| `TRUST_PROXY_HOPS` | no | `0` | how many proxies sit in front of the server, counted from the right of `X-Forwarded-For`. Leave `0` when the process has a public socket (Render/Railway give you one). Set `1` behind your own nginx/Caddy, `2` behind a CDN **plus** a load balancer. Anything the app is not deployed behind must stay `0` |
 | `INGEST_TMP_DIR` | no | `.reposense-tmp` | where archives are extracted (git-ignored) |
 | `READ_FILE_MAX_BYTES` | no | `163840` | cap on one `read_file` result |
 
@@ -110,21 +129,35 @@ Open **http://localhost:5173**. Other scripts:
 | `npm run dev:server` / `npm run dev:client` | one of them |
 | `npm run build` | `tsc` for the server, `tsc && vite build` for the client → `server/dist`, `client/dist` |
 | `npm start` | run the compiled server (`server/dist/index.js`) — set `NODE_ENV=production` |
-| `npm run test` | 178 Vitest + Supertest tests (no network, no database needed) |
+| `npm run test` | 188 Vitest + Supertest tests (no network, no database needed) |
 | `npm run typecheck` | `tsc --noEmit` in both workspaces |
 | `npm run audit` | `npm audit --omit=dev` then a high-level audit — **run this after every dependency change** |
-| `npm run docs:docx` | rewrite the Word copies in `docs/docx/` from `README.md` + `docs/*.md` (`scripts/md-to-docx.mjs`, no extra packages) |
+| `node server/scripts/embedding-check.mjs` | ask the gateway whether the embedding model in `.env` actually answers, in four request shapes, plus one chat request as a control. Prints status + vector width, never the key |
+| `npm run docs:docx` | write Word copies of `README.md` + `docs/*.md` into `docs/docx/` (`scripts/md-to-docx.mjs`, no extra packages). Not part of the routine — the repo ships Markdown only |
 
 ## RUN CHECKLIST — do this once, by hand
 
 Things I cannot verify for you, because they need your cluster and your key.
 
-1. `GET http://localhost:4000/api/health` returns `{"status":"ok",...}` — proves the DB connected.
+1. `GET http://localhost:4000/api/health` returns `{"status":"ok",...}` — proves the process is up.
+   `GET http://localhost:4000/api/readyz` returns `{"ready":true,"database":"connected"}` — proves
+   the database is actually usable; it answers **503** whenever the connection drops, so a load
+   balancer stops sending users to an instance that can only fail. In the same boot log look for
+   `indexes ensured`: on startup the server creates the indexes the schemas declare (`autoIndex` is
+   off, so nothing else does it) and marks any repository left **queued** by a crashed run as
+   **failed** with "…interrupted by a server restart…", so a row can never sit queued forever.
 2. The page loads with the health pill green and an empty repository list.
 3. Paste `https://github.com/<owner>/<small-repo>` → *Index*. It refuses
    `https://github.com.evil.com/x/y` and `http://…` **before** sending anything.
 4. The row says **queued**, then **ready** within a minute or two (polls every 3 s and stops
-   polling when terminal). Sidebar shows file and chunk counts.
+   polling when terminal). Sidebar shows file and chunk counts. If it says **failed**, the line under
+   it names the real reason — `the provider answered HTTP 502 from model "unisync-embedding"` — not
+   the old placeholder `Ingestion failed.` Run `node server/scripts/embedding-check.mjs` before
+   touching any code. To retry: *Remove* the row, then index again — re-submitting the same URL
+   without *Replace* creates a second row, it does not redo the first one. While a row for that URL
+   is still **queued**, the second submit is refused with `ALREADY_INGESTING` — and that limit is
+   now enforced by a unique index in MongoDB, not only by the check in the route, so two people
+   clicking *Index* at the same moment cannot start two pipelines for one repository.
 5. Ask a question that needs a specific file — "where is the retry logic?" Watch
    **tools used** badges appear (`semantic_search`, then often `read_file`).
 6. Click a citation chip `[2]` → it names a real file and a real line range. Open that file on
@@ -139,22 +172,54 @@ Things I cannot verify for you, because they need your cluster and your key.
 If step 4 or 6 fails, read `docs/02-ERRORS-AND-FIXES.md` §"how to tell what broke" and
 `docs/03-SECURITY.md` §3 before changing code.
 
+## Known issue right now: the gateway's embedding route answers 502
+
+Indexing cannot finish on the college key at the moment, and the app is behaving correctly about it.
+Evidence from `node server/scripts/embedding-check.mjs` on 2026-12-20, one minute apart:
+
+| Request | Result |
+| --- | --- |
+| `GET /v1/models` | **200** — lists `HINDVI` and `unisync-embedding` |
+| `POST /v1/chat/completions` with `HINDVI` | **200** — response id `chatcmpl-9e815cbc7d763933` |
+| `POST /v1/embeddings`, all four shapes (string or array × with or without `dimensions: 1536`) | **502** `{"error":{"message":"Invalid or unavailable embedding response","type":"upstream_error","code":502}}` |
+
+Same key and same minute for all of it, so the key, its permissions, the request shape and the network
+are ruled out: only the embedding upstream is failing, which is college-side. Meanwhile the app retries
+with backoff, writes the provider's status and model name into `Repo.lastError`, marks the row
+`failed`, and the client says exactly that. The paste-ready report to send the college is
+[`docs/02-ERRORS-AND-FIXES.md`](docs/02-ERRORS-AND-FIXES.md) §"the embedding 502".
+
+Related provider quirk: `HINDVI` is a reasoning model, and at a small `max_tokens` it answers with
+`content: null` plus a `reasoning` field. `agent.ts` reads an empty answer as "not enough context" and
+returns the honest refusal with zero citations — so the visible failure mode is a wrong-looking
+refusal, never a crash. If that ever bites, the lever is `ANSWER_MAX_TOKENS` (2400).
+
 ## API
 
 | Method + path | Limiter | Body / params | Returns |
 | --- | --- | --- | --- |
-| `GET /api/health` | – | – | `{ status:'ok', service, environment, database }` — never goes red on its own |
+| `GET /api/health` | – | – | `{ status:'ok', service, environment, database }` — liveness: never goes red on its own |
+| `GET /api/readyz` | – | – | `{ ready, database }` — readiness: `200` when MongoDB is connected, **`503`** when it is not |
 | `POST /api/repos/ingest` | 5 / hour | `{ url, replaceId? }` | `202 { repo, statusUrl }` — ingestion continues in the background |
-| `GET /api/repos` | – | – | `{ repos: [] }`, newest 50 (`id`, `name`, `url`, `status`, `fileCount`, `chunkCount` — no `_id`) |
+| `GET /api/repos` | – | – | `{ repos: [] }`, newest 50 (`id`, `name`, `url`, `status`, `fileCount`, `chunkCount`, and `error` on a failed row — no `_id`) |
 | `GET /api/repos/:id` | – | hex ObjectId | `{ repo, audit }` (`audit` = query count + last asked) |
 | `DELETE /api/repos/:id` | – | hex ObjectId | `{ deleted, chunksRemoved, auditQueriesRemoved }` |
 | `POST /api/chat` | 30 / min | `{ question, repoId }` | `{ answer, sources[], toolsUsed[], meta }` |
 
-Errors are always `{ error: { code, message, requestId, retryAfterSeconds? } }` with a code from:
+Errors are always flat JSON — `{ error: "<message>", code: "<CODE>", retryAfterSeconds? }`, with the
+request id in the `x-request-id` response header — and the code comes from:
 `BAD_REQUEST INVALID_REQUEST INVALID_JSON PAYLOAD_TOO_LARGE UNSAFE_INPUT RATE_LIMITED NOT_FOUND
 REPO_NOT_FOUND REPO_NOT_READY ALREADY_INGESTING NO_INDEXABLE_CONTENT NOT_VALIDATED CLIENT_ERROR
-INTERNAL_ERROR`. Anything unexpected becomes a generic `INTERNAL_ERROR` — driver messages and stack
-traces are never sent to the client.
+EMBEDDING_FAILED EMBEDDING_PROVIDER_REJECTED EMBEDDING_COUNT_MISMATCH EMBEDDING_DIMENSION_MISMATCH
+INTERNAL_ERROR`. Anything unexpected becomes a generic `INTERNAL_ERROR`, and under
+`NODE_ENV=production` even a known `HttpError` message is replaced by a generic one: driver messages,
+provider error bodies and stack traces never reach the browser (R10).
+
+The `EMBEDDING_*` codes are raised inside the ingestion worker, where they decide what is stored in
+`Repo.lastError` and therefore what the client can show; on the chat path a failed search is handed
+back to the model as a tool error rather than turned into a 500. `lastError` is deliberately *not*
+generic: it names the HTTP status and the model, because an ingestion that says only "failed" cannot
+be told apart from a typo in `.env`.
 
 ## Privacy and data retention (R11)
 
@@ -177,14 +242,15 @@ notes and an upgrade path in [`docs/03-SECURITY.md`](docs/03-SECURITY.md) §4. T
 the build (`adm-zip` → 0.6.1, `express` → 4.22.3, taking 9 advisories down to 4).
 `npm audit fix --force` is **not** used here: it rewrites majors (mongoose 9, zod 4, express 5), the
 suggested same-major "fix" (`mongoose@8.24.15`) was installed, re-audited and turned out **not** to
-close the advisories, and the pins the 178 tests were written against were restored. If you do
+close the advisories, and the pins the suite (178 tests at that point, 188 now) was written against
+were restored. If you do
 upgrade, run `npm run test` **and** `npm run audit` afterwards — a version bump you did not re-audit
 is a change you made for nothing.
 
 ## Tests
 
-`npm run test` → **9 files, 178 tests**: `agent` 27 · `api` 32 · `chunker` 11 · `embedder` 11 ·
-`github` 61 · `rateLimit` 3 · `redactor` 8 · `retriever` 8 · `safePath` 17. One file:
+`npm run test` → **10 files, 188 tests**: `agent` 29 · `api` 36 · `boot` 4 · `chunker` 11 ·
+`embedder` 11 · `github` 61 · `rateLimit` 3 · `redactor` 8 · `retriever` 8 · `safePath` 17. One file:
 `npm run test --workspace server -- tests/github.test.ts`. They need no API key, no network and no
 database — the GitHub fetcher, the OpenAI client and the model calls are replaced, while the real
 Express app, middleware and Zod schemas are exercised.
@@ -206,12 +272,15 @@ without marketing:
   the whole request lifecycle in its head while ordering middleware, and writing the prose that only
   a reader who just read every file can write.
 * **Where it was wrong, and how it was caught:** `docs/02-ERRORS-AND-FIXES.md` is the honest log —
-  12 defects, including one where the agent's own validation layer made every controller query
-  `undefined` while the type checker and 178 tests all passed, and one where the agent wrote a client
+  14 defects, including one where the agent's own validation layer made every controller query
+  `undefined` while the type checker and all 178 tests then existing passed, and one where the agent wrote a client
   status (`indexing`) the server never had. Both were found by *reading code back against code*, not
-  by trusting a green run. The full write-up of each is in that file.
-* **Not done by the AI, on purpose:** running the live system. Indexing a real repository against a
-  real Atlas cluster and reading the rendered page are the student's steps — see RUN CHECKLIST.
+  by trusting a green run. The full write-up of each is in that file, plus one failure (§15) that
+  turned out to be the college's gateway, not the code.
+* **Left to the student, on purpose:** reading the rendered page. Indexing a real repository against
+  a real Atlas cluster and looking at the result in a browser are the student's steps — see RUN
+  CHECKLIST. The provider itself is now checked by running it (`server/scripts/embedding-check.mjs`),
+  because that is the one layer no test suite can reach.
 
 ---
 
@@ -226,11 +295,11 @@ model in [`docs/03-SECURITY.md`](docs/03-SECURITY.md).
 | **R2** | Hostile repository: redact before store, type allowlist, size caps | `services/redactor.ts` → `chunker.ts` → `embedder.ts`; `github.ts` budgets | `redactor.test.ts` (8), `github.test.ts` (61), `chunker.test.ts` (11) |
 | **R3** | No secret in the system prompt; never reveal it | `services/agent.ts` (constant prompt, no env interpolation) | `agent.test.ts` |
 | **R4** | Embedding vectors never leave the database | `services/retriever.ts` (inclusion-only `$project`), `models/CodeChunk.ts` (`select:false`), `client/src/types.ts` (no such field) | `retriever.test.ts` (8), `api.test.ts` (`sources[0]` has exactly 5 keys) |
-| **R5** | Rate limits; API key server-side only | `middleware/rateLimiters.ts` (30/min, 5/hour), `config/env.ts` | `rateLimit.test.ts` (3), `api.test.ts` |
+| **R5** | Rate limits; API key server-side only | `middleware/rateLimiters.ts` (30/min, 5/hour), `config/env.ts`, `app.ts` (`TRUST_PROXY_HOPS` decides which address the limiter buckets — a hop count, never `true`) | `rateLimit.test.ts` (3), `api.test.ts` |
 | **R6** | `sources[]` + `toolsUsed[]` returned and rendered | `controllers/chatController.ts`, `client/src/components/AnswerCard.tsx`, `Sources.tsx` | `api.test.ts` |
 | **R7** | Audit log, no secrets or PII (question truncated to 200) | `models/AuditLog.ts`, `services/auditor.ts` | `api.test.ts` (asserts `recordQuery` args incl. the error row) |
 | **R8** | Minimal pinned deps, committed lockfile, no `eval` / `new Function` / dynamic `require` | three `package.json`s, one `package-lock.json` | greps in `03-SECURITY.md` §3 + `npm run audit` |
 | **R9** | Refuse instead of invent | `INSUFFICIENT_CONTEXT_MESSAGE` in `services/agent.ts`, refusal rendered outside markdown | 5 tests asserting the exact string |
-| **R10** | Path + URL containment, generic errors, strict CORS | `utils/safePath.ts`, `parseGitHubUrl`, `middleware/errorHandler.ts`, `app.ts` (`trust proxy` false) | `safePath.test.ts` (17), `github.test.ts`, `api.test.ts` |
+| **R10** | Path + URL containment, generic errors, strict CORS | `utils/safePath.ts`, `parseGitHubUrl`, `middleware/errorHandler.ts`, `app.ts` (`trust proxy` = a bounded hop count, `0` by default) | `safePath.test.ts` (17), `github.test.ts`, `api.test.ts` |
 | **R11** | Zero personal data, no auth/tracking/cookies, session-scoped chat, retention documented | `client/src/api.ts` (`credentials:'omit'`), no browser storage, `client/index.html` (`robots noindex`), this README §Privacy | grep audit in `03-SECURITY.md` §3 |
 | **R12** | Validate every input; no HTML sink anywhere | `middleware/validate.ts` (`REQUEST_PARTS`), `mongoSanitize`, `helmet`, `express.json({limit:'1mb'})`, `client/src/components/Markdown.tsx` (no `rehype-raw`) | `api.test.ts` (6 invalid bodies, malformed JSON, 413, `$ne`, non-hex `:id`) |

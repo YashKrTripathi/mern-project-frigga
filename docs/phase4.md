@@ -55,7 +55,7 @@ errorHandler                   last: the only place an error becomes a response
 | `runInBackground(task, onFailure)` instead of `void pipeline()` | Fire-and-forget without a failure hook swallows real errors; here they are logged with the repo id and written to `Repo.lastError`. |
 | `x-request-id` generated server-side, echoed on the response and attached to every log line | One id ties a user's screenshot to a log line — the cheapest possible debugging win, and it never contains user data. |
 | Access log records method/path/status/duration, **never** the body | Questions are user content (R11). The body belongs in the AuditLog, truncated to 200 chars, not in a log file that gets shipped somewhere. |
-| `trust proxy` off | A client must not forge `X-Forwarded-For` to escape its rate-limit bucket. |
+| `trust proxy` off — now `env.TRUST_PROXY_HOPS`, a hop count defaulting to `0` | A client must not forge `X-Forwarded-For` to escape its rate-limit bucket; `0` is Express for "believe the socket address only", and the knob exists because behind one nginx every user would otherwise share a single bucket (`02-ERRORS-AND-FIXES.md` §16e). Never `true`. |
 
 ## Security rules satisfied in this phase
 

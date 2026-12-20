@@ -6,6 +6,13 @@
 `npm run typecheck` (both workspaces) → exit 0. `npm audit --omit=dev` → 4 advisories, each
 analysed in `03-SECURITY.md` §4.
 
+_The suite is **188** now, not 178. Running the app against the college gateway afterwards found
+three defects that needed tests to stay fixed (`02-ERRORS-AND-FIXES.md` #13, #14), which added
+`api` 32 → 33 and `agent` 27 → 29. Making the deployment production-ready then added seven more
+(#16: index creation, the duplicate-ingest guard, boot reconciliation, readiness, the two dead
+knobs) — `api` 33 → 36 and a new `boot.test.ts` with 4. The 178 below is what was true at the close
+of Phase 7; §4 records all three runs._
+
 ---
 
 ## 1. What this phase had to prove
@@ -29,7 +36,8 @@ docs/00-ARCHITECTURE.md               both pipelines, the layer contract, reques
 docs/01-PROJECT-THEORY.md             why RAG is built this way: hallucination, embeddings,
                                       chunking trade-offs, HNSW + Atlas, agentic loop, citations,
                                       what is deliberately absent, how to detect degradation
-docs/02-ERRORS-AND-FIXES.md           12 real defects: [SEVERITY] → root cause → fix → lesson
+docs/02-ERRORS-AND-FIXES.md           14 defects + 1 external provider failure: [SEVERITY] → root
+                                      cause → fix → lesson, then "How to tell what broke" (triage)
 docs/03-SECURITY.md                   18-threat model, R1–R12 self-audit with the proving test,
                                       verification evidence, dependency advisories, residual risk
 docs/04-MERN-UTILIZATION.md           every MERN capability used / deliberately not used, and the
@@ -71,12 +79,12 @@ same-major "fix" for the two criticals — `mongoose@8.24.15` — was installed 
 **mongoose 8.9.5 / mongodb 6.12.0**, `npm ci`, suite green again. The remaining four advisories are
 documented with exploitability analysis and a real upgrade path (mongoose 9.13.6 + driver ≥ 7.9.0
 stable + zod 4 + openai ≥ 5.24, all majors, all gated on migrating the Zod 3 usage in
-`middleware/validate.ts` and `config/env.ts`). Staying on the versions the 178 tests were written
+`middleware/validate.ts` and `config/env.ts`). Staying on the versions those tests were written
 against, with the risk written down, beats a lockfile nobody re-verified.
 
 **The self-audit names a test for every rule, or says so.** `03-SECURITY.md` §2 cites the test file
-and its case count (agent 27, api 32, chunker 11, embedder 11, github 61, rateLimit 3, redactor 8,
-retriever 8, safePath 17 = **178**). Where a rule cannot be proved offline — a real Atlas
+and its case count (agent 29, api 36, boot 4, chunker 11, embedder 11, github 61, rateLimit 3,
+redactor 8, retriever 8, safePath 17 = **188**). Where a rule cannot be proved offline — a real Atlas
 `$vectorSearch` round-trip, a real GitHub download, real OpenAI latency — it is not marked "Met"
 with a fake test; it is routed to the README's RUN CHECKLIST for the human running it.
 
@@ -90,8 +98,8 @@ boundary. Documented in the README rather than left implied.
 
 | Gate | Command | Result |
 | --- | --- | --- |
-| Build | `npm run build` | server `tsc` exit 0; client `✓ built in 1.40s`, 195 modules |
-| Tests | `npm run test` | **178 passed / 9 files**, 4.4 s, exit 0 |
+| Build | `npm run build` | server `tsc` exit 0; client `✓ built in 1.40s`, 195 modules; re-run after §16 → exit 0, `✓ built in 3.26s`, `index.html 0.80 kB`, `css 15.76 kB (3.99 gzip)`, `js 285.19 kB (89.67 gzip)` |
+| Tests | `npm run test` | **178 passed / 9 files**, 4.4 s, exit 0 at Phase 7's close; re-run after the live gateway run → **181 passed / 9 files**, 7.3 s, exit 0; re-run after the production-readiness fixes (`02-ERRORS-AND-FIXES.md` §16) → **188 passed / 10 files**, exit 0 |
 | Types | `npm run typecheck` (server + client) | exit 0, no `any`, no `@ts-ignore` |
 | Deps | `npm audit --omit=dev` | 4 (2 critical, 2 high) — analysed, not silenced |
 | No code-exec sinks | grep for `eval(`, `new Function`, `child_process`, `execSync`, dynamic `require(` in `server/src` | no call sites |
@@ -133,12 +141,12 @@ needs the student's own credentials. Both are the RUN CHECKLIST's job.
 | --- | --- |
 | MERN only, no side vector DB | `$vectorSearch` inside the aggregation in `services/retriever.ts`; `04-MERN-UTILIZATION.md` §1 |
 | Ingestion pipeline end-to-end | URL → validate → download → safe extract → allowlist → redact → chunk → embed → store (`00-ARCHITECTURE.md` §Pipeline 1) |
-| Agentic query with 3 tools, ≤5 iterations, `[N]` citations | `services/agent.ts`, `agent.test.ts` (27) |
+| Agentic query with 3 tools, ≤5 iterations, `[N]` citations | `services/agent.ts`, `agent.test.ts` (29) |
 | `{answer, sources[], toolsUsed[]}` rendered | `AnswerCard` + `Sources`, `api.test.ts` |
 | Vectors never leave the server | `$project` + `select:false` + `types.ts`, `retriever.test.ts` |
 | Hostile-archive defence | Zip-Slip/symlink/bomb/URL tests in `github.test.ts` (61) + `safePath.test.ts` (17) |
 | Secrets redacted before storage | `redactor.ts`, `redactor.test.ts` (8) |
-| Rate limits + generic errors + strict CORS | `rateLimiters.ts`, `errorHandler.ts`, `app.ts`, `api.test.ts` (32) |
+| Rate limits + generic errors + strict CORS | `rateLimiters.ts`, `errorHandler.ts`, `app.ts`, `api.test.ts` (33) |
 | Audit log with no PII beyond a 200-char question | `models/AuditLog.ts`, `auditor.ts` |
 | Refusal instead of invention | `INSUFFICIENT_CONTEXT_MESSAGE`, 5 exact-string tests |
 | Pinned deps, committed lockfile, no `eval` | three `package.json`s, one `package-lock.json`, greps in `03-SECURITY.md` §3 |

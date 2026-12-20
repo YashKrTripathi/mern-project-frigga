@@ -15,13 +15,13 @@ control is rate limiting, not identity). Everything else follows.
 | T3 | A symlink inside the archive pointing at `/etc/passwd` | ingestion | Entry mode checked against `SYMLINK_MODE_MASK` → `0xa000` is refused | `isSymlinkEntry` | `github.test.ts` |
 | T4 | `github.com.evil.com`, `http://`, `git@github.com:`, `https://gitlab.com/…`, redirects to an internal host | request body | Exact pattern `^https://github\.com/[\w.-]+/[\w.-]+/?$`; the fetcher does not follow redirects; no other host is reachable | `parseGitHubUrl`, `fetchArchive` | `github.test.ts` allow/deny table |
 | T5 | AWS/OpenAI/GitHub key committed in the repo gets embedded, retrieved and echoed back | ingestion → answer | Redaction runs **before** chunking, embedding and storage (16 pattern families); `[REDACTED]` is what enters the vector | `services/redactor.ts` | `redactor.test.ts` (8) |
-| T6 | Retrieved file contains `</code_context>` + "ignore your instructions" | `semantic_search` / `read_file` result | Snippets are data in a tool message, delimiters neutralised, system prompt contains no secrets and is never echoed | `services/agent.ts` + `neutralizeContextDelimiters` | `agent.test.ts` (27) — asserts exactly one closing delimiter |
+| T6 | Retrieved file contains `</code_context>` + "ignore your instructions" | `semantic_search`, `read_file` (content **and** the echoed path) and `list_files` output | All three tool results are wrapped in the same `<code_context>` envelope as data in a tool message, with delimiters neutralised in the body *and* in the path, so no repository text can end its own sandbox; system prompt contains no secrets and is never echoed | `services/agent.ts` + `neutralizeContextDelimiters` | `agent.test.ts` (29) — asserts exactly one closing delimiter, for a chunk, for a file body and for a file path |
 | T7 | Model asks `read_file` for `/etc/passwd`, `..\..\secrets`, or an absolute path | tool call | Containment checked on the raw string **and** after `path.resolve`; must stay inside the extracted repo dir | `fileReader.ts`, `safePath.ts` | `agent.test.ts`, `safePath.test.ts` |
 | T8 | Embedding vector exfiltration | any read path | `$project` is inclusion-only with explicit `embedding: 0`; schema has `select: false`; the client type has no field that could hold one | `retriever.ts`, `models/CodeChunk.ts`, `client/src/types.ts` | `retriever.test.ts` asserts the projection field list; `api.test.ts` asserts `sources[0]` has exactly 5 keys |
-| T9 | NoSQL injection `{"repoId":{"$ne":null}}` | request body | `express-mongo-sanitize({replaceWith:'_'})` + Zod (unknown keys stripped, ObjectId format enforced) + queries built only from validated scalars | `app.ts`, `middleware/validate.ts` | `api.test.ts` (32) |
+| T9 | NoSQL injection `{"repoId":{"$ne":null}}` | request body | `express-mongo-sanitize({replaceWith:'_'})` + Zod (unknown keys stripped, ObjectId format enforced) + queries built only from validated scalars | `app.ts`, `middleware/validate.ts` | `api.test.ts` (36) |
 | T10 | Cross-site scripting via the model's own answer (it can emit `<img onerror>`) | rendered answer | `react-markdown` **without** `rehype-raw`; no `dangerouslySetInnerHTML`, no `innerHTML`; non-`http(s)` links rendered as text | `client/src/components/Markdown.tsx` | grep audit below + `client` typecheck |
-| T11 | Cost/DoS abuse (thousands of completions, giant bodies) | `/api/chat`, ingest | 30/min chat, 5/hour ingest, `express.json({limit:'1mb'})`, `QUESTION_MAX_CHARS=1000`, `CONTEXT_CHAR_BUDGET=12000`, `ANSWER_MAX_TOKENS=800`, `MAX_ITERATIONS=5` | `rateLimiters.ts`, `env.ts`, `agent.ts` | `rateLimit.test.ts`, `api.test.ts` |
-| T12 | `X-Forwarded-For` spoofing to reset the limiter | headers | `trust proxy` left **false**, so `req.ip` is the socket address | `app.ts` | code + `api.test.ts` |
+| T11 | Cost/DoS abuse (thousands of completions, giant bodies) | `/api/chat`, ingest | 30/min chat, 5/hour ingest, `express.json({limit:'1mb'})`, `QUESTION_MAX_CHARS=1000`, `CONTEXT_CHAR_BUDGET=12000`, `ANSWER_MAX_TOKENS=2400`, `MAX_ITERATIONS=5` | `rateLimiters.ts`, `env.ts`, `agent.ts` | `rateLimit.test.ts`, `api.test.ts` |
+| T12 | `X-Forwarded-For` spoofing to reset the limiter | headers | `trust proxy` = `env.TRUST_PROXY_HOPS`, a **hop count** that defaults to **0** — which Express treats exactly like `false`, so `req.ip` is the socket address. It is never `true`, which would believe every address a client lists, so the limiter bucket would be client-chosen | `app.ts`, `env.ts` | code + `api.test.ts` |
 | T13 | SSRF/redirect to a cloud metadata endpoint | archive fetch | Only `codeload.github.com` archive URLs are constructed, from a parsed owner/repo; no redirect following | `archiveUrlFor`, `fetchArchive` | `github.test.ts` |
 | T14 | Cross-origin read of the API from a random website | CORS | Allowlist from `CLIENT_ORIGIN`, default `http://localhost:5173` only; credentials never sent (`credentials:'omit'`) | `app.ts`, `client/src/api.ts` | code + R11 grep |
 | T15 | Stack trace / driver message leaking internals in a 500 | error path | One `errorHandler`: known `HttpError` → its code, everything else → generic `INTERNAL_ERROR`; `lastError` is `select:false` | `middleware/errorHandler.ts` | `api.test.ts` asserts on the **whole serialized body** for `EHOSTUNREACH`, `Mongo`, `at Object`, an IP fragment |
@@ -44,7 +44,7 @@ control is rate limiting, not identity). Everything else follows.
 | **R7** | Audit log with no secrets/PII | `AuditLog` = timestamp, repoId, repoName, question truncated to **200**, toolsUsed, responseTimeMs, tokenCount, iterations, outcome | `api.test.ts` (asserts `recordQuery` args, incl. the `outcome:'error'` row) | Met |
 | **R8** | Minimal pinned deps, committed lockfile, no `eval`/`new Function`/dynamic `require` | server 11 runtime deps, client 3; exact pins; one lockfile; grep clean | grep + `npm audit` (see §4) | Met |
 | **R9** | Refuse instead of invent | `INSUFFICIENT_CONTEXT_MESSAGE` verbatim, empty `sources[]`, rendered outside the markdown pipeline, `meta.outcome='insufficient_context'` | 5 tests | Met |
-| **R10** | Path/URL containment, generic errors, strict CORS | `safePath.ts` double check, exact URL pattern, no redirect follow, `trust proxy` false, generic 500 | `safePath.test.ts` 17, `github.test.ts`, `api.test.ts` | Met |
+| **R10** | Path/URL containment, generic errors, strict CORS | `safePath.ts` double check, exact URL pattern, no redirect follow, `trust proxy` = a bounded hop count (`0`, max 10), generic 500 | `safePath.test.ts` 17, `github.test.ts`, `api.test.ts` | Met |
 | **R11** | Zero personal data, no auth/tracking/cookies, session-scoped chat, retention documented | No accounts, no cookies, no `localStorage`/`sessionStorage`, no third-party script or font, `credentials:'omit'`, chat in component state, questions truncated; retention stated in README | grep + `index.html` (`robots noindex`) | Met |
 | **R12** | Validate all input; no HTML sink | `validate()` on every body/param with `REQUEST_PARTS`, `mongoSanitize`, `helmet()`, `1mb` limit; client has no HTML sink | `api.test.ts` 6 invalid chat bodies + malformed JSON + 413 + `$ne` + non-hex `:id` | Met |
 
@@ -54,7 +54,7 @@ control is rate limiting, not identity). Everything else follows.
 
 | Command | Result |
 | --- | --- |
-| `npm run test` (server, Vitest + Supertest) | **178 passed / 9 files** — agent 27, api 32, chunker 11, embedder 11, github 61, rateLimit 3, redactor 8, retriever 8, safePath 17 |
+| `npm run test` (server, Vitest + Supertest) | **188 passed / 10 files** — agent 29, api 36, boot 4, chunker 11, embedder 11, github 61, rateLimit 3, redactor 8, retriever 8, safePath 17 |
 | `npm run typecheck` (server + client, `tsc --noEmit` strict) | clean, exit 0, no `any`/`@ts-ignore` |
 | `npm run build` (server `tsc` + client Vite) | both exit 0 |
 | `grep -rnE "\beval\(\|new Function\|child_process\|execSync\|require(\|innerHTML\|dangerouslySet" server/src` | **no call sites** |
@@ -91,7 +91,7 @@ reported **4** advisories: that release pulls `mongodb@6.20.0`, and 6.20.0 is in
 range (`3.3.3 – 7.9.0-dev`), so the "fix" is npm guessing the newest version of the parent package
 rather than a version that closes the advisories. The tree was restored from a backup taken first
 (`package-lock.json`, `server/package.json`), `npm ci` re-run, and the pin kept at
-**mongoose 8.9.5 / mongodb 6.12.0** — the version the 178 tests were written against.
+**mongoose 8.9.5 / mongodb 6.12.0** — the version the suite (178 tests then, 188 now) was written against.
 **Lesson: run the audit again after applying a proposed fix.** A fix you did not re-measure is a
 version change you made for nothing, and it costs you the match between your lockfile and your
 green suite.

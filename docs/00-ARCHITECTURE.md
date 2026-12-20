@@ -17,7 +17,7 @@ Two pipelines, one database, one thin API, one page.
                                  │                 shouldIndexFile    (allowlist, caps, skip lists)
                                  ├─ redactor.ts    redactSecrets → [REDACTED]   (BEFORE anything is stored)
                                  ├─ chunker.ts     800 chars / 100 overlap, filePath + startLine + endLine
-                                 ├─ embedder.ts    text-embedding-3-small, batches of 100, 4 retries
+                                 ├─ embedder.ts    $OPENAI_EMBEDDING_MODEL @1536, batches of 100, 4 attempts
                                  └─ CodeChunk      bulkWrite with embedding    Repo → status 'ready'
         │
         ▼        (202 Accepted + statusUrl; the client polls, there is no socket)
@@ -58,14 +58,18 @@ a server; and a controller never touches the filesystem or the vector directly �
 
 ## 2. Request lifecycle (every route, in this order)
 
-`app.ts`: `disable('x-powered-by')` → `trust proxy = false` → `helmet()` → `cors(allowlist)` →
+`app.ts`: `disable('x-powered-by')` → `trust proxy = env.TRUST_PROXY_HOPS` (`0` by default) →
+`helmet()` → `cors(allowlist)` →
 `express.json({ limit: '1mb' })` → `mongoSanitize({ replaceWith: '_' })` → `requestId` →
 `accessLog` → routers (`/api`, `/api/repos`, `/api/chat`) → `notFoundHandler` → `errorHandler`.
 
 Why that order matters: sanitise *after* the body exists, `requestId` *before* anything can log
 (so every log line is joinable to one request), `notFound` before the error handler (a 404 is
-not an exception), `trust proxy = false` so a client cannot forge `X-Forwarded-For` past the
-rate limiter (R5).
+not an exception), `trust proxy` set to a **hop count** so a client cannot forge `X-Forwarded-For`
+past the rate limiter (R5): `0` (the default) believes only the socket address, `1` trusts one
+nginx in front of the process, and `true` is never used because it would believe every address a
+client chooses to list. Express treats `0` exactly like `false`, so nothing changes until a proxy
+is really there.
 
 Inside a route: limiter → `validate({ body | params })` → handler. `readValidated(req, part)`
 is the only way a handler gets data, and it throws `500 NOT_VALIDATED` if that part was never
@@ -77,7 +81,8 @@ bug: see `02-ERRORS-AND-FIXES.md` #1.)
 ```
 Repo        name(200) url(300) status∈{pending,ready,failed}(indexed, default pending)
             fileCount chunkCount storagePath(500) lastError(400, select:false) + timestamps
-            index { url:1, status:1 }
+            index { url:1, status:1 } UNIQUE where status='pending'  ← one ingest per URL at a time;
+            a re-submit after a row reached ready/failed stays allowed (README run checklist)
 CodeChunk   repoId→Repo(indexed) filePath(500) startLine endLine content(≤4000) language(20)
             embedding:[Number] (required, select:false) + timestamps
             index { repoId:1, filePath:1, startLine:1 }     ← list_files + read_file fallback
@@ -86,6 +91,16 @@ AuditLog    timestamp(indexed) repoId→Repo repoName question(≤200) toolsUsed
             responseTimeMs tokenCount iterations outcome∈{answered,insufficient_context,error}
             index { timestamp:-1 }
 ```
+
+**An index in a schema is a wish, not a constraint.** The connection runs with `autoIndex: false`
+(the right setting in production: it stops every process from racing an index build on its first
+query), so nothing above exists in the cluster until someone asks for it — and `ensureIndexes()`
+(`config/db.ts`, called from `index.ts` before `listen()`) is the only thing that does. It calls
+`createIndexes()` per model, which is idempotent, and never `syncIndexes()`/`cleanIndexes()`: those
+*drop* every index the schema does not mention, which here means the hand-built Atlas
+`vector_index` — i.e. they would switch search off while looking like a routine migration step. A
+failure to create is logged loudly and the API still boots (the guarantee is weaker, the users are
+still served), and the log names the fix.
 
 `select: false` on `embedding` and `lastError` is a second line of defence: `Repo.find()` and
 `CodeChunk.find()` cannot return either by forgetting a projection. `storagePath` exists because
@@ -99,14 +114,17 @@ after a restart, `fileReader.ts` rebuilds the file from its chunks.
 | chunk size | `MAX_CHUNK_CHARS` / `CHUNK_OVERLAP_CHARS` | 800 / 100 | `chunker.ts` |
 | retrieval | `RETRIEVAL_LIMIT` / `NUM_CANDIDATES_MULTIPLIER` / `MIN_SIMILARITY_SCORE` | 5 / 10 / 0.35 | `retriever.ts` |
 | agent | `MAX_ITERATIONS` / `MAX_TOOL_CALLS_PER_ITERATION` | 5 / 4 | `agent.ts` |
-| model | `ANSWER_MODEL` / `ANSWER_MAX_TOKENS` / `ANSWER_TEMPERATURE` | `gpt-4o-mini` / 800 / 0.2 | `agent.ts` |
-| context | `CONTEXT_CHAR_BUDGET` / `QUESTION_MAX_CHARS` | 12 000 / 1000 | `agent.ts` |
-| embeddings | `EMBEDDING_MODEL` / batch / retries | `text-embedding-3-small` / 100 / 4 | `embedder.ts` |
+| model | `ANSWER_MODEL` / `ANSWER_MAX_TOKENS` / `ANSWER_TEMPERATURE` | `OPENAI_CHAT_MODEL` (an env fact, not a literal) / 2400 / 0.2 | `agent.ts` |
+| context | `CONTEXT_CHAR_BUDGET` / `QUESTION_MAX_CHARS` / `LIST_FILES_MAX` | 12 000 / 1000 / 200 | `agent.ts` |
+| embeddings | `EMBEDDING_MODEL` / batch / attempts | `OPENAI_EMBEDDING_MODEL` (env, like the chat model) / 100 / 4 | `embedder.ts` |
 | vectors | `EMBEDDING_DIMENSIONS` / `VECTOR_INDEX_NAME` | 1536 / `vector_index` | `models/CodeChunk.ts` |
 | archive | file / count / decompressed / download caps | 1 MB / 2000 / 50 MB / 25 MB, 90 s | `github.ts` |
 | read_file | `READ_FILE_MAX_LINES` / `MAX_CHARS` / `env.READ_FILE_MAX_BYTES` | 400 / 20 000 / 160 KB | `fileReader.ts` |
 | audit | `AUDIT_QUESTION_MAX_CHARS` | 200 | `models/AuditLog.ts` |
 | limits | chat / ingest | 30 per min / 5 per hour | `middleware/rateLimiters.ts` |
+| ingest | `CHUNK_STORE_BATCH` / `MAX_INGEST_MS` | 100 / 15 min, checked *between* operations, never mid-write | `ingester.ts` |
+| boot | stale-`pending` reconciliation / `ensureIndexes()` | rows left `pending` → `failed` before `listen()` | `ingester.ts`, `config/db.ts` |
+| proxy | `env.TRUST_PROXY_HOPS` | 0 (hop count, max 10) | `config/env.ts`, `app.ts` |
 | shutdown | `FORCE_EXIT_MS` / `MAX_CONNECT_ATTEMPTS` | 5000 / 5 | `index.ts`, `config/db.ts` |
 
 ## 5. Where each security rule physically lives

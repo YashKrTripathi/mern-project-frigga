@@ -79,7 +79,7 @@ fail on the old code. No assertion was weakened, nothing was skipped, no `as any
 ## How to run
 
 ```bash
-npm run test                    # all 178, ~4 s
+npm run test                    # the whole server suite, ~4-7 s
 npm run test -- tests/api.test.ts
 npm run typecheck               # tsc --noEmit, strict, no `any`
 ```
