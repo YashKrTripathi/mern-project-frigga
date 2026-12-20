@@ -1,15 +1,24 @@
 // Markdown -> .docx for this project's docs, with no new dependencies: the OOXML
 // parts are written by hand and zipped with adm-zip, which the server already
 // uses. Node 20+:  node scripts/md-to-docx.mjs [files...]
-// Default input is README.md + docs/*.md, written to docs/docx/<same name>.docx.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+// The project's own documentation is Markdown only and docs/docx was removed on purpose, so the
+// default input is .code0/docs/*.md, each written as a .docx beside its source. Pass paths to
+// convert anything else; a path outside .code0/docs is written to docs/docx.
+// Node 20+:  node scripts/md-to-docx.mjs [files...]
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import AdmZip from 'adm-zip';
 import { parse } from './md-parse.mjs';
 
 const ROOT = process.cwd();
 const OUT_DIR = join(ROOT, 'docs', 'docx');
-const DEFAULT_FILES = ['README.md', ...readdirSync(join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).sort().map((f) => join('docs', f))];
+// Code0's own documents live in .code0/docs and keep their .docx beside the source instead of
+// joining docs/docx. The folder may be absent in a fresh clone, so it is read only when present.
+const CODE0_DIR = '.code0/docs';
+const code0Files = existsSync(join(ROOT, CODE0_DIR))
+  ? readdirSync(join(ROOT, CODE0_DIR)).filter((f) => f.endsWith('.md')).sort().map((f) => join(CODE0_DIR, f))
+  : [];
+const DEFAULT_FILES = code0Files;
 const CONTENT_W = 10080; // 12240 twips minus 2 x 1080 margins
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const RT_STYLES = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles';
@@ -166,11 +175,16 @@ export function buildDocx(markdown) {
 if (process.argv[1] && process.argv[1].endsWith('md-to-docx.mjs')) {
   const files = process.argv.slice(2);
   const targets = files.length > 0 ? files : DEFAULT_FILES;
-  mkdirSync(OUT_DIR, { recursive: true });
   let failed = 0;
   for (const file of targets) {
-    const out = join(OUT_DIR, `${basename(file).replace(/\.md$/, '')}.docx`);
+    // A source under .code0/docs keeps its Word copy beside itself. Anything else is a one-off
+    // conversion and goes to docs/docx, which stays absent until something is actually written.
+    const out = join(
+      file.replace(/\\/g, '/').startsWith(CODE0_DIR) ? dirname(file) : OUT_DIR,
+      `${basename(file).replace(/\.md$/, '')}.docx`
+    );
     try {
+      mkdirSync(dirname(out), { recursive: true });
       writeFileSync(out, buildDocx(readFileSync(file, 'utf8')));
       console.log(`${file} -> ${out}`);
     } catch (err) {
