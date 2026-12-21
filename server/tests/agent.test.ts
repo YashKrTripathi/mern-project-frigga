@@ -161,6 +161,19 @@ describe('tool loop and the client-visible contract (R6)', () => {
     expect(search).toHaveBeenCalledWith(repo._id, 'auth');
   });
 
+  it('reuses a citation when searches return the same lines twice', async () => {
+    search.mockResolvedValueOnce([chunk('a.ts')]).mockResolvedValueOnce([chunk('a.ts'), chunk('b.ts')]);
+    const { client, requests } = scripted([
+      toolTurn([call('semantic_search', { query: 'first' })]),
+      toolTurn([call('semantic_search', { query: 'second' })]),
+      answerTurn('See [1] and [2].')
+    ]);
+    const result = await runAgent(repo, 'compare files', client);
+    expect(result.sources.map(s => s.filePath)).toEqual(['a.ts', 'b.ts']);
+    expect(toolMessages(requests)[1]).toContain('[1] a.ts');
+    expect(toolMessages(requests)[1]).toContain('[2] b.ts');
+  });
+
   it('numbers citations continuously across several searches', async () => {
     search
       .mockResolvedValueOnce([chunk('a.ts'), chunk('b.ts')])

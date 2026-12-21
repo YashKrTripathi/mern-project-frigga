@@ -13,6 +13,8 @@ export const REPO_STATUSES = ['pending', 'ready', 'failed'] as const;
 export type RepoStatus = (typeof REPO_STATUSES)[number];
 
 export interface RepoAttrs {
+  workspace?: string;
+  githubId?: number;
   name: string;
   url: string;
   status: RepoStatus;
@@ -39,6 +41,8 @@ export interface RepoDoc extends HydratedDocument<RepoAttrs> {
 
 const repoSchema = new Schema<RepoAttrs>(
   {
+    workspace: { type: String, index: true },
+    githubId: Number,
     name: { type: String, required: true, trim: true, maxlength: 200 },
     url: { type: String, required: true, trim: true, maxlength: 300 },
     status: { type: String, enum: REPO_STATUSES, default: 'pending', index: true },
@@ -71,6 +75,6 @@ const repoSchema = new Schema<RepoAttrs>(
  * NOTE: `autoIndex` is off in `config/db.ts`, so this index exists only because
  * `ensureIndexes()` is called at boot - a schema declaration alone creates nothing.
  */
-repoSchema.index({ url: 1, status: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
+repoSchema.index({ workspace: 1, url: 1, status: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
 
 export const Repo = model<RepoAttrs>('Repo', repoSchema);

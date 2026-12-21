@@ -215,12 +215,16 @@ export function parseToolArguments(raw: string): Record<string, unknown> {
 }
 
 /** Chunk text is placed between markers the model was told are data (R1) - hence the neutralisation. */
-export function formatCodeContext(chunks: readonly RetrievedChunk[], firstIndex: number): string {
+export function formatCodeContext(
+  chunks: readonly RetrievedChunk[],
+  firstIndex: number,
+  register?: (source: AgentSource) => number
+): string {
   let used = 0;
   const parts: string[] = [];
   chunks.forEach((chunk, offset) => {
     if (used >= CONTEXT_CHAR_BUDGET) return;
-    const index = firstIndex + offset;
+    const index = register ? register(toSource(chunk)) : firstIndex + offset;
     const header = `[${String(index)}] ${chunk.filePath}:${String(chunk.startLine)}-${String(chunk.endLine)} (score ${chunk.score.toFixed(3)})`;
     const body = neutralizeContextDelimiters(chunk.content).slice(0, 2000);
     used += header.length + body.length;
@@ -240,10 +244,12 @@ interface AgentState {
    * used to throw away correct answers to "what is the structure of this repo?".
    */
   evidence: number;
-  /** The citation number the next piece of evidence will be given. `[n]` must mean row n (R6). */
-  nextIndex: number;
   completionTokens: number;
   lastPromptTokens: number;
+}
+
+function preview(content: string): string {
+  return content.length <= 1200 ? content : content.slice(0, 1200) + '\n...';
 }
 
 function toSource(chunk: RetrievedChunk): AgentSource {
@@ -251,7 +257,7 @@ function toSource(chunk: RetrievedChunk): AgentSource {
     filePath: chunk.filePath,
     startLine: chunk.startLine,
     endLine: chunk.endLine,
-    snippet: neutralizeContextDelimiters(chunk.content).slice(0, 400),
+    snippet: preview(neutralizeContextDelimiters(chunk.content)),
     score: Number(chunk.score.toFixed(4))
   };
 }
@@ -268,9 +274,7 @@ function citeEvidence(state: AgentState, source: AgentSource): number {
   );
   if (existing >= 0) return existing + 1;
   state.sources.push(source);
-  const index = state.sources.length;
-  state.nextIndex = Math.max(state.nextIndex, index + 1);
-  return index;
+  return state.sources.length;
 }
 
 /** One tool call → the string the model sees. Failures come back as data, never as a crash. */
@@ -282,11 +286,8 @@ async function executeToolCall(repo: RepoDoc, state: AgentState, call: ChatToolC
       if (!parsed.success) return JSON.stringify({ error: 'query must be a string of 1 to 300 characters.' });
       const chunks = await semanticSearch(repo._id, parsed.data.query);
       if (chunks.length === 0) return JSON.stringify({ results: [], note: 'No chunk scored above the relevance floor. Try other terms, or list_files.' });
-      const firstIndex = state.nextIndex;
-      state.sources.push(...chunks.map(toSource));
-      state.nextIndex = state.sources.length + 1;
       state.evidence += 1;
-      return formatCodeContext(chunks, firstIndex);
+      return formatCodeContext(chunks, 1, source => citeEvidence(state, source));
     }
     if (call.name === 'read_file') {
       const parsed = readFileArgs.safeParse(args);
@@ -300,7 +301,7 @@ async function executeToolCall(repo: RepoDoc, state: AgentState, call: ChatToolC
         filePath: path,
         startLine: file.startLine,
         endLine: file.endLine,
-        snippet: file.content.slice(0, 400)
+        snippet: preview(file.content)
       });
       // Numbered like a search hit, so a claim resting on a file the agent opened can
       // carry a citation the source list can honour (R6).
@@ -371,7 +372,6 @@ export async function runAgent(repo: RepoDoc, question: string, client: ChatClie
     toolsUsed: new Set<AgentToolName>(),
     sources: [],
     evidence: 0,
-    nextIndex: 1,
     completionTokens: 0,
     lastPromptTokens: 0
   };

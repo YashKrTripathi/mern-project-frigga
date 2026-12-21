@@ -1,3 +1,4 @@
+import { checkAccess } from '../routes/github.js';
 import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { Repo } from '../models/Repo.js';
@@ -28,7 +29,8 @@ export const askHandler = asyncHandler(async (request: Request, response: Respon
   const startedAt = Date.now();
   const { repoId, question } = readValidated<{ repoId: string; question: string }>(request, 'body');
   const repo = await Repo.findById(repoId);
-  if (!repo) throw notFound('No repository with that id. Ingest it first.', 'REPO_NOT_FOUND');
+  if (!repo || repo.workspace !== request.workspace) throw notFound('No repository with that id. Ingest it first.', 'REPO_NOT_FOUND');
+  if (repo.githubId) await checkAccess(request.github, repo.name, repo.githubId);
   if (repo.status !== 'ready') {
     throw badRequest(`This repository is not indexed yet (status: ${repo.status}). Wait for ingestion to finish.`, 'REPO_NOT_READY');
   }

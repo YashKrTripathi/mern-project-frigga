@@ -101,8 +101,23 @@ export async function fetchArchive(url: string): Promise<ArchiveResponse> {
   if (typeof contentLength === 'number' && Number.isFinite(contentLength) && contentLength > MAX_ARCHIVE_BYTES) {
     throw payloadTooLarge(`Repository archive is larger than ${Math.round(MAX_ARCHIVE_BYTES / 1_048_576)}MB.`);
   }
-  const array = await response.arrayBuffer();
-  return { status: response.status, location, contentLength, body: Buffer.from(array) };
+  // Codeload can stream an archive without a Content-Length header.
+  const parts: Buffer[] = [];
+  let total = 0;
+  const reader = response.body?.getReader();
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_ARCHIVE_BYTES) {
+        await reader.cancel();
+        throw payloadTooLarge('Repository archive exceeds the download limit.');
+      }
+      parts.push(Buffer.from(value));
+    }
+  }
+  return { status: response.status, location, contentLength, body: Buffer.concat(parts, total) };
 }
 
 export const defaultArchiveFetcher: ArchiveFetcher = fetchArchive;
@@ -112,7 +127,7 @@ export async function downloadRepoArchive(ref: GitHubRef, fetchImpl: ArchiveFetc
   if (response.status >= 300 && response.status < 400) {
     throw unsafeInput(`GitHub redirected the archive request (to ${response.location ?? 'unknown host'}); refusing to follow redirects.`);
   }
-  if (response.status === 404) throw new HttpError(422, 'REPO_NOT_FOUND', 'Repository not found or private - RepoSense only ingests public repositories.');
+  if (response.status === 404) throw new HttpError(422, 'REPO_NOT_FOUND', 'URL indexing supports public repositories. Check the URL or use My GitHub for private code.');
   if (response.status === 403 || response.status === 429) throw new HttpError(429, 'GITHUB_THROTTLED', 'GitHub refused the download (rate limit). Try again later.');
   if (response.status >= 400) throw new HttpError(422, 'DOWNLOAD_FAILED', `GitHub returned status ${response.status} for that repository.`);
   if (response.body.byteLength > MAX_ARCHIVE_BYTES) throw payloadTooLarge(`Repository archive is larger than ${Math.round(MAX_ARCHIVE_BYTES / 1_048_576)}MB.`);

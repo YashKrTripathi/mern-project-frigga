@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { Types } from 'mongoose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,10 +33,13 @@ const { ingestRepo } = await import('../src/services/ingester.js');
 const { CodeChunk } = await import('../src/models/CodeChunk.js');
 const { AuditLog } = await import('../src/models/AuditLog.js');
 
-const http = () => request(createApp());
+const session = 'a'.repeat(64);
+const workspace = 'guest:' + createHash('sha256').update(session).digest('hex');
+const http = () => request.agent(createApp()).set('Cookie', 'reposense=' + session);
 const id = new Types.ObjectId();
 
 const readyRepo = {
+  workspace,
   _id: id,
   name: 'octocat/Hello-World',
   url: 'https://github.com/octocat/Hello-World',
@@ -312,7 +316,7 @@ describe('the repository endpoints', () => {
     // Regression for the `select: false` bug: `lastError` is hidden from every query unless
     // asked for, so without `.select('+lastError')` this route showed every failure as the
     // placeholder "Ingestion failed." and nobody could tell 429 from a bad model name.
-    findRepo({ _id: id, name: 'octocat/Hello-World', status: 'failed', lastError: 'Embedding failed while indexing: the provider answered HTTP 502' } as unknown as RepoDoc);
+    findRepo({ workspace, _id: id, name: 'octocat/Hello-World', status: 'failed', lastError: 'Embedding failed while indexing: the provider answered HTTP 502' } as unknown as RepoDoc);
     const response = await http().get(`/api/repos/${String(id)}`).expect(200);
     expect(response.body.repo.error).toContain('HTTP 502');
     expect(response.body.repo.lastError).toBeUndefined();
@@ -396,7 +400,7 @@ describe('handlers query with the values the client named', () => {
     const url = 'https://github.com/octocat/Hello-World';
 
     const response = await http().post('/api/repos/ingest').send({ url }).expect(202);
-    expect(vi.mocked(Repo.findOne)).toHaveBeenCalledWith({ url, status: 'pending' });
+    expect(vi.mocked(Repo.findOne)).toHaveBeenCalledWith({ workspace, url, status: 'pending' });
     expect(response.body.repo).toMatchObject({ name: 'octocat/Hello-World', url, status: 'pending' });
     expect(response.body.statusUrl).toBe(`/api/repos/${String(response.body.repo.id)}`);
     expect(vi.mocked(ingestRepo)).toHaveBeenCalledWith(expect.objectContaining({ url, name: 'octocat/Hello-World' }));

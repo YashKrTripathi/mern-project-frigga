@@ -3,11 +3,8 @@ import { Schema, model, type HydratedDocument, type Types } from 'mongoose';
 /**
  * Governance record for every agent query (R7 - shadow AI, R11 - privacy).
  *
- * WHY this exists: a RAG system without a query log cannot answer "who asked this
- * repository what, and which tools were used" - which is exactly what an auditor
- * asks. Nothing personal is stored (no auth, no cookies, no user id), the question
- * is truncated, and the value passed in has already been run through the redactor
- * so a pasted secret cannot be copied into the audit trail.
+ * Logs include a redacted question excerpt, repo identifier and tool use.
+ * Never log tokens or session cookies. Redaction cannot detect every secret.
  */
 
 export const AUDIT_QUESTION_MAX_CHARS = 200;

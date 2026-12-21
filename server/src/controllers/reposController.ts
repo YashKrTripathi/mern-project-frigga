@@ -1,9 +1,10 @@
+import { authorizedArchive, checkAccess } from '../routes/github.js';
 import { z } from 'zod';
 import type { Request, Response } from 'express';
-import { Repo, type RepoDoc } from '../models/Repo.js';
+import { Repo } from '../models/Repo.js';
 import { CodeChunk } from '../models/CodeChunk.js';
 import { AuditLog } from '../models/AuditLog.js';
-import { readValidated, idParamSchema, objectIdSchema } from '../middleware/validate.js';
+import { readValidated, idParamSchema } from '../middleware/validate.js';
 import { asyncHandler, runInBackground } from '../utils/asyncHandler.js';
 import { badRequest, notFound } from '../utils/httpError.js';
 import { clientSafeMessage } from '../middleware/errorHandler.js';
@@ -25,8 +26,8 @@ import { auditSummary } from '../services/auditor.js';
 
 export const ingestSchema = z.object({
   url: z.string().trim().min(12).max(300),
-  /** Optional re-ingest target: replaces the chunks of an existing repository record. */
-  replaceId: objectIdSchema.optional()
+  /** The picker supplies a stable GitHub ID. Public URL submissions omit it. */
+  githubId: z.number().int().positive().safe().optional()
 });
 
 export const repoIdSchema = idParamSchema();
@@ -69,26 +70,24 @@ function publicRepo(repo: RepoView): Record<string, unknown> {
 }
 
 export const ingestHandler = asyncHandler(async (request: Request, response: Response) => {
-  const { url, replaceId } = readValidated<{ url: string; replaceId?: string }>(request, 'body');
+  const { url, githubId } = readValidated<{ url: string; githubId?: number }>(request, 'body');
   const ref = parseGitHubUrl(url);
 
-  const pending = await Repo.findOne({ url, status: 'pending' }).lean();
+  const workspace = request.workspace;
+  if (githubId) await checkAccess(request.github, ref.owner + '/' + ref.repo, githubId);
+  const pending = await Repo.findOne({ workspace, url, status: 'pending' }).lean();
   if (pending) throw badRequest(ALREADY_INGESTING_MESSAGE, 'ALREADY_INGESTING');
 
   const name = `${ref.owner}/${ref.repo}`;
-  const existing = replaceId ? await Repo.findById(replaceId) : null;
-  const repo = existing ?? new Repo({ name, url, status: 'pending' });
-  repo.name = name;
-  repo.url = url;
-  repo.status = 'pending';
-  repo.lastError = undefined;
+  const repo = new Repo({ workspace, githubId, name, url, status: 'pending' });
+  const fetchImpl = githubId && request.github ? authorizedArchive(request.github.token, githubId) : undefined;
   try {
     await repo.save();
   } catch (error) {
     // WHY this is caught here: the `findOne` above and this `save` are two round trips, so
     // two requests for the same URL can both pass the check and both start a pipeline -
     // downloading, extracting and embedding the same repository at once. The partial unique
-    // index on { url, status: 'pending' } (models/Repo.ts) is what closes that window, and
+    // index on { workspace, url, status: 'pending' } (models/Repo.ts) is what closes that window, and
     // the loser surfaces as a duplicate key. It is the same situation the check describes,
     // so it gets the same 400 and the same sentence, not a 500 from a driver error (R10).
     if (!isDuplicateKeyError(error)) throw error;
@@ -98,7 +97,8 @@ export const ingestHandler = asyncHandler(async (request: Request, response: Res
   // Fire-and-forget: the failure path is recorded on the Repo document, never thrown at the socket.
   runInBackground(
     async () => {
-      await ingestRepo(repo);
+      if (fetchImpl) await ingestRepo(repo, { fetchImpl });
+      else await ingestRepo(repo);
     },
     (error) => logger.error({ err: { message: clientSafeMessage(error) }, repoId: String(repo._id) }, 'background ingestion failed')
   );
@@ -114,14 +114,14 @@ export const ingestHandler = asyncHandler(async (request: Request, response: Res
  * `clientSafeMessage`, which only ever passes through an operator-written HttpError message.
  */
 export const listReposHandler = asyncHandler(async (_request: Request, response: Response) => {
-  const repos = await Repo.find().select('+lastError').sort({ createdAt: -1 }).limit(50).lean();
+  const repos = await Repo.find({ workspace: _request.workspace }).select('+lastError').sort({ createdAt: -1 }).limit(50).lean();
   response.json({ repos: repos.map((repo) => publicRepo(repo)) });
 });
 
 export const repoStatusHandler = asyncHandler(async (request: Request, response: Response) => {
   const { id } = readValidated<{ id: string }>(request, 'params');
   const repo = await Repo.findById(id).select('+lastError');
-  if (!repo) throw notFound('No repository with that id.', 'REPO_NOT_FOUND');
+  if (!repo || repo.workspace !== request.workspace) throw notFound('No repository with that id.', 'REPO_NOT_FOUND');
   const audit = await auditSummary(repo._id);
   response.json({ repo: publicRepo(repo), audit });
 });
@@ -130,8 +130,9 @@ export const repoStatusHandler = asyncHandler(async (request: Request, response:
 export const deleteRepoHandler = asyncHandler(async (request: Request, response: Response) => {
   const { id } = readValidated<{ id: string }>(request, 'params');
   const repo = await Repo.findById(id);
-  if (!repo) throw notFound('No repository with that id.', 'REPO_NOT_FOUND');
+  if (!repo || repo.workspace !== request.workspace) throw notFound('No repository with that id.', 'REPO_NOT_FOUND');
 
+  if (repo.status === 'pending') throw badRequest('Wait for indexing to finish before removing this repository.', 'INDEX_BUSY');
   const directory = repoDirectory(repo);
   const [chunks, auditRows] = await Promise.all([
     CodeChunk.deleteMany({ repoId: repo._id }),

@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+import { githubRouter, workspace } from './routes/github.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -48,8 +50,17 @@ export function createApp(): express.Express {
   app.use(accessLog);
 
   app.use('/api', healthRouter);
+  app.use('/api', workspace);
+  app.use('/api/github', githubRouter);
   app.use('/api/repos', reposRouter);
   app.use('/api/chat', chatRouter);
+
+  // A single web service can serve the same Vite build as the nginx deployment.
+  // Only expose generated assets, never the project directory or server configuration.
+  if (process.env.SERVE_CLIENT === 'true') {
+    const root = fileURLToPath(new URL('../../client/dist/', import.meta.url));
+    app.use(express.static(root, { index: 'index.html', dotfiles: 'deny' }));
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);

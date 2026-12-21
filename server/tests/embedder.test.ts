@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../src/utils/httpError.js';
 import { EMBEDDING_DIMENSIONS } from '../src/models/CodeChunk.js';
 import {
@@ -59,13 +59,13 @@ describe('embedTexts', () => {
 
   it('asks for the model and width the Atlas index was built with', async () => {
     const client = fakeClient((input) => responseFor(input));
+    const create = vi.spyOn(client, 'create');
     await embedTexts(['one'], client);
-    // The model name is configuration, not a constant (OPENAI_EMBEDDING_MODEL - the college
-    // gateway names its embedding model differently from OpenAI), so only the two promises
-    // the index actually depends on are asserted here: a model is configured, and the width
-    // matches the $vectorSearch index. A wrong width fails every search with an opaque error.
-    expect(EMBEDDING_MODEL.trim().length).toBeGreaterThan(0);
-    expect(EMBEDDING_DIMENSIONS).toBe(1536);
+    expect(create).toHaveBeenCalledWith({
+      input: ['one'],
+      model: EMBEDDING_MODEL,
+      dimensions: 1536
+    });
   });
 
   it('splits a large request into bounded batches and keeps the input order', async () => {

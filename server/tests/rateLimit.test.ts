@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { Types } from 'mongoose';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -23,7 +24,9 @@ const { Repo } = await import('../src/models/Repo.js');
 const { runAgent } = await import('../src/services/agent.js');
 
 const id = new Types.ObjectId();
+const key = 'c'.repeat(64);
 const readyRepo = {
+  workspace: 'guest:' + createHash('sha256').update(key).digest('hex'),
   _id: id,
   name: 'octocat/Hello-World',
   url: 'https://github.com/octocat/Hello-World',
@@ -62,10 +65,10 @@ describe('the chat budget (R5)', () => {
 
     // A malformed body costs budget too: the limiter runs before validation, which is
     // the only order that stops a spammer from hammering schemas for free.
-    await request(app).post('/api/chat').send({ repoId: String(id), question: 'x' }).expect(400);
-    await request(app).post('/api/chat').send(question).expect(200);
+    await request.agent(app).set('Cookie', 'reposense=' + key).post('/api/chat').send({ repoId: String(id), question: 'x' }).expect(400);
+    await request.agent(app).set('Cookie', 'reposense=' + key).post('/api/chat').send(question).expect(200);
 
-    const blocked = await request(app).post('/api/chat').send(question).expect(429);
+    const blocked = await request.agent(app).set('Cookie', 'reposense=' + key).post('/api/chat').send(question).expect(429);
     expect(blocked.body.code).toBe('RATE_LIMITED');
     expect(blocked.body.error).toContain('Chat limit reached (2 requests per 60s)');
     expect(blocked.body.retryAfterSeconds).toBe(60);
@@ -75,9 +78,9 @@ describe('the chat budget (R5)', () => {
 
     // The refusal is a rate limit, not a broken app: the probe still answers, and the
     // probe never spends the question budget.
-    await request(app).get('/api/health').expect(200);
-    await request(app).get('/api/health').expect(200);
-    await request(app).post('/api/chat').send(question).expect(429);
+    await request.agent(app).set('Cookie', 'reposense=' + key).get('/api/health').expect(200);
+    await request.agent(app).set('Cookie', 'reposense=' + key).get('/api/health').expect(200);
+    await request.agent(app).set('Cookie', 'reposense=' + key).post('/api/chat').send(question).expect(429);
   });
 });
 
@@ -86,15 +89,15 @@ describe('the ingestion budget (R5)', () => {
     const app = createApp();
     // An unsafe URL: the SSRF gate refuses it before anything touches the database or
     // GitHub, so the only thing being measured here is the limiter.
-    await request(app).post('/api/repos/ingest').send({ url: 'https://evil.com/a/b' }).expect(400);
+    await request.agent(app).set('Cookie', 'reposense=' + key).post('/api/repos/ingest').send({ url: 'https://evil.com/a/b' }).expect(400);
 
-    const blocked = await request(app).post('/api/repos/ingest').send({ url: 'https://evil.com/a/b' }).expect(429);
+    const blocked = await request.agent(app).set('Cookie', 'reposense=' + key).post('/api/repos/ingest').send({ url: 'https://evil.com/a/b' }).expect(429);
     expect(blocked.body.code).toBe('RATE_LIMITED');
     expect(blocked.body.retryAfterSeconds).toBe(3600);
   });
 
   it('does not limit reading status, which the client polls while ingesting', async () => {
     const app = createApp();
-    for (let poll = 0; poll < 6; poll += 1) await request(app).get(`/api/repos/${String(id)}`).expect(200);
+    for (let poll = 0; poll < 6; poll += 1) await request.agent(app).set('Cookie', 'reposense=' + key).get(`/api/repos/${String(id)}`).expect(200);
   });
 });
