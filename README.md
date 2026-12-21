@@ -5,11 +5,25 @@
 
 When you join a project, you often know what you want to change before you know which file to open. RepoSense indexes a GitHub repository and answers questions about its code. Each source card links to the relevant file and line range so you can check the answer yourself.
 
-[Demo](#demo) · [Deployment](#ubuntu-deployment) · [Run locally](#run-locally) · [Tests](#testing) · [Code0 development log](#working-with-code0)
+[Code0 development log](#working-with-code0) · [Demo](#demo) · [Deployment](#ubuntu-deployment) · [Run locally](#run-locally) · [Tests](#testing)
 
-![RepoSense workspace with public URL input, GitHub picker and example repositories](docs/screenshots/workspace.png)
+## Working with Code0
+
+I used the [Code0 VS Code extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0) during the original development phases. The [approved task list](.code0/tasks/6b26cf3c18b0984e7713e330.md) and [phase notes](docs/phase1.md) record the starting scope. These are five examples of the work and how I checked it.
+
+| Activity | How Code0 helped | Independent check and outcome |
+| --- | --- | --- |
+| Planning | Split the application into ingestion, retrieval, API, UI and testing milestones. | Compared the plan with the route and service boundaries. The [indexing job](server/src/services/ingester.ts) runs separately from the HTTP response, so the browser can follow progress. |
+| Atlas integration | Drafted the vector search pipeline and its projection. | Inspected the [pipeline tests](server/tests/retriever.test.ts) for the repository filter and excluded embedding field. The API returns evidence without raw vectors. |
+| API debugging | Traced why validated values reached controllers as undefined. | Followed a real URL and repository ID through the middleware. [HTTP tests](server/tests/api.test.ts) now assert the arguments received by database methods, catching a mistake a status-only test missed. |
+| React state | Helped build the repository list, polling hook and answer cards. | Compared the [server status enum](server/src/models/Repo.ts) with [the client hook](client/src/useRepos.ts). Polling now tracks pending jobs and stops on ready or failed. |
+| Provider configuration | Moved model names and the API base URL into configuration. | Re-ran the suite with a different model name and found a hard-coded test expectation. The [embedding test](server/tests/embedder.test.ts) now checks the outgoing model and 1,536 dimensions. |
+
+Codex also assisted with later GitHub integration, the UI refresh, deployment troubleshooting and browser tests. The Code0 examples above describe the earlier work.
 
 ## Demo
+
+![RepoSense workspace with public URL input, GitHub picker and example repositories](docs/screenshots/workspace.png)
 
 1. Paste [sindresorhus/escape-string-regexp](https://github.com/sindresorhus/escape-string-regexp) into **Public URL** and click **Index repository**. No login is required for this path.
 2. When the status changes from **Queued** to **Ready**, ask **How does escapeStringRegexp handle a hyphen and why? Cite index.js.**
@@ -34,7 +48,19 @@ For private code, choose **My GitHub**, sign in using the device code, and grant
 
 **Deployment issue resolved.** Both images built, but the API kept restarting because it could not connect to Atlas. After checking the CRM server's outbound access and updating the Atlas IP access list, the existing images started successfully. A browser test then exercised the public HTTPS route through to a cited answer and deletion.
 
-The temporary tunnel address changes on restart. [Deployment instructions](docs/DEPLOYMENT.md) cover the CRM deployment, recovery and a single-service hosting alternative. Server login details and credentials stay outside Git.
+### How I got the public demo URL
+
+I used a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/) to share the Ubuntu deployment over HTTPS without buying a domain or opening an inbound port. Once nginx was healthy, [Docker Compose](compose.tunnel.yaml) started the `cloudflared` container with this command.
+
+```sh
+cloudflared tunnel --no-autoupdate --url http://client:80
+```
+
+Inside the Docker network, `client` is the nginx service. The tunnel connects outbound to Cloudflare, which assigns a random `*.trycloudflare.com` subdomain and prints the HTTPS URL in the container logs. My [deployment script](scripts/deploy-crm.mjs) reads that URL and checks `/api/readyz` through the public route to confirm the API can reach MongoDB.
+
+The subdomain is temporary. Restarting the tunnel can change the URL, so I share the current link separately from the repository.
+
+[Deployment instructions](docs/DEPLOYMENT.md) cover the CRM deployment, recovery and a single-service hosting alternative. Server login details and credentials stay outside Git.
 
 ## How it works
 
@@ -95,20 +121,6 @@ npm run test:demo
 ```
 
 **Verified on 21 December 2026.** The live guest workflow passed through the CRM tunnel and on a local single-service build. The test checked a 202 ingestion response, a 404 from a second isolated browser, a cited answer, deletion and a final 404. The local run indexed eight files in nine chunks. The screenshots above come from that local run. GitHub sign-in and revocation have automated tests with simulated GitHub responses. A complete private-repository walkthrough remains a manual check.
-
-## Working with Code0
-
-I used the [Code0 VS Code extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0) during the original development phases. The [approved task list](.code0/tasks/6b26cf3c18b0984e7713e330.md) and [phase notes](docs/phase1.md) record the starting scope. These are five examples of the work and how I checked it.
-
-| Activity | How Code0 helped | Independent check and outcome |
-| --- | --- | --- |
-| Planning | Split the application into ingestion, retrieval, API, UI and testing milestones. | Compared the plan with the route and service boundaries. The [indexing job](server/src/services/ingester.ts) runs separately from the HTTP response, so the browser can follow progress. |
-| Atlas integration | Drafted the vector search pipeline and its projection. | Inspected the [pipeline tests](server/tests/retriever.test.ts) for the repository filter and excluded embedding field. The API returns evidence without raw vectors. |
-| API debugging | Traced why validated values reached controllers as undefined. | Followed a real URL and repository ID through the middleware. [HTTP tests](server/tests/api.test.ts) now assert the arguments received by database methods, catching a mistake a status-only test missed. |
-| React state | Helped build the repository list, polling hook and answer cards. | Compared the [server status enum](server/src/models/Repo.ts) with [the client hook](client/src/useRepos.ts). Polling now tracks pending jobs and stops on ready or failed. |
-| Provider configuration | Moved model names and the API base URL into configuration. | Re-ran the suite with a different model name and found a hard-coded test expectation. The [embedding test](server/tests/embedder.test.ts) now checks the outgoing model and 1,536 dimensions. |
-
-Codex also assisted with later GitHub integration, the UI refresh, deployment troubleshooting and browser tests. The Code0 examples above describe the earlier work.
 
 ## Limits and data handling
 
