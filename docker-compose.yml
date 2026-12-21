@@ -20,6 +20,8 @@ services:
     image: reposense-server:local
     restart: unless-stopped
     environment:
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
       NODE_ENV: production
       PORT: 4000
       MONGODB_URI: ${MONGODB_URI}

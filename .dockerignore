@@ -13,6 +13,10 @@ coverage
 # runtime (R5), never from a baked-in file: a COPY of an environment file would put the
 # Atlas password and the API key into an image layer anyone could pull apart.
 .env
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
 .env.*
 !.env.example
 .reposense-tmp

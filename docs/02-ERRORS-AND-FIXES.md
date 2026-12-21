@@ -1,3 +1,5 @@
+> **Development snapshot.** This document predates GitHub sign-in and the latest deployment. See the [README](../README.md) for current behavior.
+
 # 02 — Errors and fixes
 
 Every real defect hit while building this project, in the order it appeared. Format:

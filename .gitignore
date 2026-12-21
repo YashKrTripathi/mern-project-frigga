@@ -12,3 +12,9 @@ uploads/
 # Another tool's working directory (its task files and its own copy of the development
 # log). Useful on disk, not part of the repository.
 .code0/
+
+*.pem
+*.key
+
+/test-results/
+/playwright-report/

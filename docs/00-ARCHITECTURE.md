@@ -1,3 +1,5 @@
+> **Development snapshot.** This document predates GitHub sign-in and the latest deployment. See the [README](../README.md) for current behavior.
+
 # 00 — Architecture
 
 RepoSense indexes a public GitHub repository into MongoDB Atlas Vector Search, then answers

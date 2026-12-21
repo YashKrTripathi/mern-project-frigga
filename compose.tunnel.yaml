@@ -1,0 +1,16 @@
+# Use with docker-compose.yml on a host running Docker Compose 2.24.4+.
+services:
+  server:
+    environment:
+      TRUST_PROXY_HOPS: "2"
+  client:
+    ports: !reset []
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://client:80
+    depends_on:
+      client:
+        condition: service_healthy
+    networks: [internal]
+    security_opt:
+      - no-new-privileges:true

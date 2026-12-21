@@ -1,3 +1,5 @@
+> **Development snapshot.** This document predates GitHub sign-in and the latest deployment. See the [README](../README.md) for current behavior.
+
 # 01 — Project theory: why a RAG system is built this way
 
 This file explains the *ideas* the code implements. It is the answer to "why is it like that?"

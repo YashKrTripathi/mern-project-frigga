@@ -1,3 +1,5 @@
+> **Development snapshot.** This document predates GitHub sign-in and the latest deployment. See the [README](../README.md) for current behavior.
+
 # 04 — MERN utilization: how far each letter is actually pushed
 
 A vector-search RAG app can be written *around* MERN (Express as a thin shell, everything else in

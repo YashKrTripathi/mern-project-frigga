@@ -1,3 +1,5 @@
+> **Development snapshot.** This document predates GitHub sign-in and the latest deployment. See the [README](../README.md) for current behavior.
+
 # 03 — Security: threat model, R1–R12 self-audit, evidence
 
 Two assumptions drive everything here: **the repository is hostile** (anyone can push a repo with
