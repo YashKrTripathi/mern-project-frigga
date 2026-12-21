@@ -37,7 +37,7 @@ export function Sources({ sources, repoUrl }: { sources: readonly Source[]; repo
   return (
     <section aria-label="Cited sources" className="mt-s3 border-t border-rule pt-s3">
       <h3 className="eyebrow">Cited lines ({String(sources.length)})</h3>
-      <ol className="mt-s2 grid gap-s2">
+      <ol className="mt-s2 grid grid-cols-1 gap-s2">
         {/* bg-paper, not bg-surface: the citation row sits *inside* the answer card, so it
             reads one step down from it. The snippet below is one step down again (`code`),
             which is what makes a quoted line look quoted rather than merely bordered. */}

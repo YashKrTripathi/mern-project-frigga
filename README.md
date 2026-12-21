@@ -3,6 +3,11 @@
 [![CI](https://github.com/YashKrTripathi/mern-project-frigga/actions/workflows/ci.yml/badge.svg)](https://github.com/YashKrTripathi/mern-project-frigga/actions/workflows/ci.yml)
 **MongoDB Atlas · Express · React · Node.js · TypeScript**
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/unisync-ai-logo-dark.svg">
+  <img align="right" width="132" alt="UniSync AI" src="docs/assets/unisync-ai-logo-light.svg">
+</picture>
+
 When you join a project, you often know what you want to change before you know which file to open. RepoSense indexes a GitHub repository and answers questions about its code. Each source card links to the relevant file and line range so you can check the answer yourself.
 
 > [!IMPORTANT]

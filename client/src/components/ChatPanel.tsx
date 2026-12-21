@@ -90,7 +90,7 @@ export function ChatPanel({ repoId, repoUrl, repoStatus }: ChatPanelProps): JSX.
   }
 
   return (
-    <section className="grid gap-s3" aria-label="Ask the repository">
+    <section className="grid grid-cols-1 gap-s3 [overflow-wrap:anywhere]" aria-label="Ask the repository">
       <form onSubmit={onSubmit} className="rounded-card border border-rule bg-surface p-s3 shadow-card">
         <label htmlFor="question" className="eyebrow">
           Ask about{' '}
@@ -131,7 +131,7 @@ export function ChatPanel({ repoId, repoUrl, repoStatus }: ChatPanelProps): JSX.
 
       {/* The thread gets a visible heading, not just an aria-label: the answers are the
           product, so the part of the screen they occupy should be named on the screen. */}
-      <div className="grid gap-s2 content-start">
+      <div className="grid grid-cols-1 gap-s2 content-start">
         <h2 className="eyebrow">Answer thread</h2>
 
         {pending !== null ? (
@@ -145,7 +145,7 @@ export function ChatPanel({ repoId, repoUrl, repoStatus }: ChatPanelProps): JSX.
           repoReady ? <Suggestions choose={value => { setQuestion(value); document.getElementById('question')?.focus(); }}/> : null
         ) : null}
 
-        <div className="grid gap-s2">
+        <div className="grid grid-cols-1 gap-s2">
           {turns.map((turn, index) =>
             turn.response ? (
               <AnswerCard key={`${String(index)}:${turn.question.slice(0, 24)}`} question={turn.question} response={turn.response} repoUrl={repoUrl} />
