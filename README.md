@@ -5,6 +5,11 @@
 
 When you join a project, you often know what you want to change before you know which file to open. RepoSense indexes a GitHub repository and answers questions about its code. Each source card links to the relevant file and line range so you can check the answer yourself.
 
+> [!IMPORTANT]
+> **RepoSense runs on my self-hosted UniSyncAI API.** I host UniSyncAI on my own server and use **Qwen** to answer questions about code. RepoSense calls the OpenAI-compatible API from Express. The browser never receives the API key.
+>
+> The deployed app uses `unisync-embedding` to turn code chunks and questions into vectors for MongoDB Atlas. It sends the question and retrieved code to Qwen through the `HINDVI` chat alias. [See the integration](#unisyncai-integration).
+
 [Code0 development log](.code0/docs/CODE0-DEVELOPMENT-LOG.md) · [Demo](#demo) · [Deployment](#ubuntu-deployment) · [Run locally](#run-locally) · [Tests](#testing)
 
 ## Working with Code0
@@ -73,12 +78,12 @@ flowchart LR
   UI[React workspace] -->|Same-origin API| API[Express + Node.js]
   API -->|Download archive| GH[GitHub]
   API -->|202 Accepted| Job[In-process indexing]
-  Job -->|Redact and chunk| AI[Embedding model]
+  Job -->|Redact and chunk| AI[UniSyncAI embeddings]
   AI -->|Vectors| Job
   Job -->|Chunks and vectors| DB[(MongoDB Atlas)]
   API -->|Question| Agent[Tool loop]
   Agent -->|Filter by repoId| DB
-  Agent -->|Evidence| Chat[Chat model]
+  Agent -->|Evidence| Chat[Qwen via UniSyncAI]
   Chat -->|Answer| Agent
   Agent -->|Answer and sources| UI
 ```
@@ -87,6 +92,18 @@ flowchart LR
 - **Retrieval.** The [retriever](server/src/services/retriever.ts) filters Atlas Vector Search by repository ID before ranking. The browser receives source text and line ranges. Embeddings stay server-side.
 - **Answers.** The [agent](server/src/services/agent.ts) can search, list files or read a file for up to five iterations. Repeated evidence shares a citation number. When it finds no usable evidence it returns an insufficient-context response.
 - **Access.** [Session middleware](server/src/routes/github.ts) assigns guest or GitHub workspaces. The API checks ownership for status, chat and removal. For a GitHub selection, it verifies the repository ID and current read access before indexing and answering.
+
+### UniSyncAI integration
+
+I run the model service separately from the MERN application. That lets me change the model behind the API without changing the React client or the retrieval logic.
+
+| Server setting | Value in the Ubuntu deployment | Where it is used |
+| --- | --- | --- |
+| `OPENAI_BASE_URL` | `https://unisyncai.dypiu.ac.in:443/v1` | OpenAI-compatible endpoint for both services |
+| `OPENAI_CHAT_MODEL` | `HINDVI` | The [agent](server/src/services/agent.ts) calls Qwen through this alias to select tools and compose an answer. |
+| `OPENAI_EMBEDDING_MODEL` | `unisync-embedding` | The [embedder](server/src/services/embedder.ts) checks that each vector has 1,536 dimensions, matching the Atlas index. |
+
+The `OPENAI_*` variable names follow the SDK convention. Running a local copy requires your own provider credentials. You can use a compatible endpoint without access to my server.
 
 ## Run locally
 
