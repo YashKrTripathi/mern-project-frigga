@@ -12,6 +12,8 @@ import type { Components } from 'react-markdown';
  * README asks you to grep for both.
  */
 const components: Components = {
+  // Never fetch external images suggested by repository content or a model.
+  img: ({ alt }) => <span>{alt ?? ''}</span>,
   a: ({ href, children }) => {
     // Links from an answer were written by a model about someone else's code, so they
     // open in a tab that cannot reach back to this one, and never as a tracking link.

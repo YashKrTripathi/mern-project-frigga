@@ -19,6 +19,7 @@ COPY client/package.json client/
 RUN npm ci
 
 COPY client/tsconfig.json client/vite.config.ts client/index.html client/
+COPY client/postcss.config.js client/tailwind.config.js client/
 COPY client/src client/src
 # Vite inlines import.meta.env.VITE_API_BASE_URL at build time, so an override would have
 # to be baked in here. It is left alone on purpose: '' (the default) means "same origin",

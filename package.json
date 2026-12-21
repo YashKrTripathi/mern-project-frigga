@@ -13,12 +13,14 @@
     "dev:client": "npm run dev --workspace client",
     "build": "npm run build --workspace server && npm run build --workspace client",
     "start": "npm run start --workspace server",
+    "test:demo": "playwright test e2e/demo.spec.mjs",
     "test": "npm run test --workspace server",
     "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace client",
     "audit": "npm audit --omit=dev && npm audit --audit-level=high",
     "docs:docx": "node scripts/md-to-docx.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "concurrently": "9.1.2"
   },
   "engines": {

@@ -9,7 +9,7 @@ import type { AuditSummary, Repo, RepoStatus } from './types.js';
  *
  * WHY it polls instead of using a socket: ingestion is a background job that finishes in
  * seconds to a few minutes, and a `GET /api/repos` every 3 s while something is still
- * working is one cheap, unauthenticated, cacheable read. A WebSocket would mean a
+ * working is a session-scoped read. A WebSocket would mean a
  * stateful endpoint this application has no reason to expose (R11).
  *
  * WHY polling stops on its own: `pending` is the only non-terminal state the server has
@@ -86,32 +86,17 @@ export function useRepos(): ReposState {
     return () => clearInterval(timer);
   }, [repos, merge]);
 
-  // The selected repository carries the audit summary, so it is the one worth reading
-  // in detail — and this is also how a finished index replaces its own row.
+  // A status read is only needed on selection and after an indexing transition.
+  const selectedStatus = repos.find(repo => repo.id === selectedId)?.status;
   useEffect(() => {
-    if (selectedId === null) {
-      setAudit(null);
-      return;
-    }
+    setAudit(null);
+    if (!selectedId || selectedStatus !== 'ready') return;
     let alive = true;
-    const load = (): void => {
-      void fetchRepoStatus(selectedId)
-        .then((status) => {
-          if (!alive) return;
-          setAudit(status.audit);
-          setRepos((current) => current.map((repo) => (repo.id === status.repo.id ? status.repo : repo)));
-        })
-        .catch(() => {
-          if (alive) setAudit(null);
-        });
-    };
-    load();
-    const timer = setInterval(load, POLL_MS);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [selectedId]);
+    void fetchRepoStatus(selectedId)
+      .then(status => { if (alive) setAudit(status.audit); })
+      .catch(() => { if (alive) setAudit(null); });
+    return () => { alive = false; };
+  }, [selectedId, selectedStatus]);
 
   const remove = useCallback(async (id: string): Promise<void> => {
     await deleteRepo(id);

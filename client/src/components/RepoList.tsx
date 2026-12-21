@@ -29,7 +29,7 @@ export function RepoList({ repos, selectedId, onSelect, onDelete }: RepoListProp
   if (repos.length === 0) {
     return (
       <p className="rounded-card border border-dashed border-rule px-s3 py-s3 text-sm text-muted">
-        No repository indexed yet. Paste a public GitHub URL above to build the first index.
+        Your indexed repositories will appear here.
       </p>
     );
   }
@@ -90,6 +90,8 @@ export function RepoList({ repos, selectedId, onSelect, onDelete }: RepoListProp
               ) : (
                 <button
                   type="button"
+                  disabled={repo.status === 'pending'}
+                  title={repo.status === 'pending' ? 'Wait for indexing to finish' : undefined}
                   onClick={() => setConfirmingId(repo.id)}
                   className="inline-flex min-h-6 items-center rounded-chip px-2 py-0.5 text-xs text-muted underline underline-offset-2 hover:text-danger"
                 >

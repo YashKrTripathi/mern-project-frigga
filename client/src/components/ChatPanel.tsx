@@ -1,3 +1,4 @@
+import { Suggestions } from './Welcome.js';
 import { useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { ApiError, askQuestion, QUESTION_MAX_CHARS } from '../api.js';
@@ -34,8 +35,9 @@ interface ChatPanelProps {
  * the badge actually shows instead of always promising a queue.
  */
 function helpText(status: RepoStatus, length: number): string {
+  if (status === 'ready' && length > 0 && length < 3) return 'Enter at least 3 characters.';
   if (status === 'ready') return `${String(length)}/${String(QUESTION_MAX_CHARS)} characters · Ctrl+Enter to ask`;
-  if (status === 'failed') return 'Indexing this repository failed — the reason is on its row above. Questions are refused until it is indexed again.';
+  if (status === 'failed') return 'Indexing failed. Check the repository details and try again.';
   return 'This repository is still queued — questions are refused until its index is ready.';
 }
 
@@ -50,7 +52,7 @@ export function ChatPanel({ repoId, repoUrl, repoStatus }: ChatPanelProps): JSX.
   const trimmed = question.trim();
 
   async function ask(): Promise<void> {
-    if (trimmed.length === 0 || pending !== null) return;
+    if (trimmed.length < 3 || !repoReady || pending !== null) return;
     const asked = trimmed.slice(0, QUESTION_MAX_CHARS);
     setPending(asked);
     setNotice(null);
@@ -113,7 +115,7 @@ export function ChatPanel({ repoId, repoUrl, repoStatus }: ChatPanelProps): JSX.
           </p>
           <button
             type="submit"
-            disabled={!repoReady || pending !== null || trimmed.length === 0}
+            disabled={!repoReady || pending !== null || trimmed.length < 3}
             className="rounded-chip bg-accent px-s3 py-s2 text-sm font-medium text-paper transition-colors duration-150 hover:bg-accent-deep active:translate-y-px disabled:cursor-not-allowed disabled:bg-muted disabled:text-paper"
           >
             {pending !== null ? 'Thinking…' : 'Ask'}
@@ -140,9 +142,7 @@ export function ChatPanel({ repoId, repoUrl, repoStatus }: ChatPanelProps): JSX.
         ) : null}
 
         {turns.length === 0 && pending === null ? (
-          <p className="rounded-card border border-dashed border-rule px-s3 py-s5 text-center text-sm text-muted">
-            No questions yet in this session. Answers arrive with the exact lines they came from.
-          </p>
+          repoReady ? <Suggestions choose={value => { setQuestion(value); document.getElementById('question')?.focus(); }}/> : null
         ) : null}
 
         <div className="grid gap-s2">

@@ -13,8 +13,7 @@ import type {
  *
  * WHY relative `/api` paths: in development Vite proxies them to the Express server, so
  * the browser stays on one origin and the server's CORS allowlist never has to be
- * loosened to make the UI work (R10). `credentials: 'omit'` is deliberate: this app has
- * no login and must never carry a cookie (R11).
+ * loosened to make the UI work (R10). Session cookies are restricted to this origin.
  */
 
 const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? '';
@@ -28,7 +27,9 @@ export class ApiError extends Error {
   readonly retryAfterSeconds?: number;
 
   constructor(status: number, body: Partial<ApiErrorBody>) {
-    super(body.error && body.error.length > 0 ? body.error : 'The server refused the request.');
+    super(body.code === 'GITHUB_ACCESS'
+      ? 'Check GitHub access to this repository or sign in again.'
+      : body.error || 'The server refused the request.');
     this.name = 'ApiError';
     this.status = status;
     this.code = body.code ?? 'UNKNOWN';
@@ -42,12 +43,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<Out>(path: string, init: RequestInit = {}): Promise<Out> {
+export async function request<Out>(path: string, init: RequestInit = {}): Promise<Out> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      credentials: 'omit',
+      credentials: 'same-origin',
       headers: { Accept: 'application/json', ...(init.headers ?? {}) }
     });
   } catch {
@@ -92,11 +93,11 @@ export function fetchRepoStatus(id: string): Promise<StatusResponse> {
   return request<StatusResponse>(`/api/repos/${encodeURIComponent(id)}`);
 }
 
-export function ingestRepo(url: string): Promise<IngestResponse> {
+export function ingestRepo(url: string, githubId?: number): Promise<IngestResponse> {
   return request<IngestResponse>('/api/repos/ingest', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url: url.trim() })
+    body: JSON.stringify({ url: url.trim(), githubId })
   });
 }
 

@@ -79,9 +79,9 @@ export interface AnswerResponse {
 export interface HealthResponse {
   readonly status: string;
   readonly service: string;
-  readonly version: string;
+  readonly environment: string;
   readonly database: string;
-  readonly uptimeMs: number;
+  readonly uptimeSeconds: number;
 }
 
 /** The one error shape the server produces; `code` is stable, English is not. */

@@ -13,7 +13,7 @@ import type { Source } from '../types.js';
  * that has since moved is exactly the failure this UI is allowed to expose.
  */
 function sourceLink(repoUrl: string, source: Source): string {
-  return `${repoUrl.replace(/\/$/, '')}/blob/HEAD/${source.filePath}#L${String(source.startLine)}-L${String(source.endLine)}`;
+  return `${repoUrl.replace(/\/$/, '')}/blob/HEAD/${source.filePath.split('/').map(encodeURIComponent).join('/')}#L${String(source.startLine)}-L${String(source.endLine)}`;
 }
 
 /**

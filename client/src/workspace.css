@@ -1,0 +1,360 @@
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 68% 10%, #19152a77, transparent 62%);
+}
+.mast {
+  border-bottom: 1px solid #ffffff12;
+  background: #0c0c14cc;
+}
+.mast .page,
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-block: 22px;
+}
+.mast h1,
+.login,
+.tabs button,
+.primary,
+.library h2,
+.importer h2,
+.foot span,
+.repoHeading,
+.examples button,
+.hero .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.mast h1 {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.05em;
+}
+.mast h1 span {
+  background: linear-gradient(145deg, #bb98ff, #6943e8);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  box-shadow: 0 0 25px #8753fd33;
+}
+.login,
+.examples button {
+  padding: 10px 16px;
+  border: 1px solid #353346;
+  background: #1a1926;
+  border-radius: 10px;
+  font-weight: 650;
+  font-size: 14px;
+}
+.login:hover,
+.examples button:hover,
+.prompts button:hover {
+  border-color: #9885d7;
+  background: #252039;
+}
+.workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+  padding-block: clamp(32px, 6vh, 80px);
+}
+.importer,
+.library,
+.content {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.importer,
+.examples,
+.prompts button,
+dialog {
+  background: #14141f;
+  border: 1px solid #2c2b3c;
+  border-radius: 19px;
+  padding: 24px;
+}
+.importer h2,
+.library h2,
+.examples h3 {
+  font-weight: 720;
+  letter-spacing: -0.025em;
+  font-size: 17px;
+}
+.importer h2 svg,
+.library h2 svg,
+.foot svg,
+.repoHeading svg,
+.prompts svg,
+.examples svg {
+  color: #b69bff;
+}
+.importer p,
+dialog p,
+.prompts span {
+  color: #aaa7c0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.importer [role='alert'] {
+  color: #ff9789;
+}
+.tabs {
+  display: flex;
+  background: #0a0a13;
+  border: 1px solid #292839;
+  padding: 4px;
+  border-radius: 11px;
+}
+.tabs button {
+  justify-content: center;
+  flex: 1;
+  border-radius: 7px;
+  padding: 8px 0;
+  color: #aaa7c0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.tabs button[aria-pressed='true'] {
+  background: #28263b;
+  color: #e8e3ff;
+  box-shadow: 0 1px 5px #0005;
+}
+.importer input,
+.importer select {
+  width: 100%;
+  background: #0d0d16;
+  padding: 14px;
+  font-size: 14px;
+  border: 1px solid #38364b;
+  border-radius: 10px;
+}
+.primary {
+  justify-content: center;
+  border-radius: 10px;
+  padding: 13px;
+  font-size: 14px;
+  font-weight: 750;
+  color: white;
+  background: linear-gradient(110deg, #8d65fc, #7045de);
+  box-shadow:
+    inset 0 1px #ffffff44,
+    0 6px 22px #7948ef22;
+}
+.primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.74;
+}
+.primary:enabled:hover {
+  filter: brightness(1.18);
+}
+.library {
+  margin-top: 32px;
+}
+.library h2 span {
+  color: #b7b3c9;
+  background: #252434;
+  font: 12px monospace;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.repoHeading {
+  font-weight: 750;
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.hero {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 78% 48%, #4b309a88, transparent 60%), linear-gradient(120deg, #161522, #1c1636);
+  border: 1px solid #41365d;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  min-height: 375px;
+  padding: clamp(26px, 3.3vw, 52px);
+}
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background-image:
+    linear-gradient(#d9cfff11 1px, transparent 1px), linear-gradient(90deg, #d9cfff11 1px, transparent 1px);
+  background-size: 34px 34px;
+  mask-image: linear-gradient(90deg, transparent, #000);
+}
+.hero .eyebrow {
+  color: #c3b1ff;
+}
+.hero h2 {
+  font-size: clamp(44px, 5.1vw, 69px);
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.055em;
+  word-spacing: 0.06em;
+  margin: 20px 0;
+}
+.hero em {
+  font-style: normal;
+  background: linear-gradient(105deg, #e1d5ff, #a181fc);
+  background-clip: text;
+  color: transparent;
+}
+.hero p:last-child {
+  max-width: 310px;
+  color: #bfbbd5;
+  font-weight: 500;
+  font-size: 16px;
+  line-height: 1.7;
+}
+.stack {
+  position: absolute;
+  right: 1%;
+  width: 48%;
+  z-index: -1;
+  filter: drop-shadow(0 18px 25px #784bff44);
+}
+.examples > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 15px;
+}
+.examples button {
+  font:
+    13px ui-monospace,
+    monospace;
+  padding: 10px;
+  background: #100f19;
+}
+.prompts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+}
+.prompts button {
+  text-align: left;
+  position: relative;
+  padding: 20px;
+}
+.prompts strong {
+  display: block;
+  margin: 13px 0 6px;
+  font-size: 14px;
+}
+.prompts svg:last-child {
+  position: absolute;
+  top: 20px;
+  right: 18px;
+}
+.foot {
+  border-top: 1px solid #ffffff12;
+  font-size: 12px;
+  color: #a19fb6;
+}
+dialog {
+  color: white;
+  margin: auto;
+  width: min(92%, 390px);
+  padding: 32px;
+}
+dialog::backdrop {
+  background: #04030bd9;
+  backdrop-filter: blur(6px);
+}
+dialog .close {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+}
+.device {
+  display: block;
+  font: 700 25px monospace;
+  letter-spacing: 3px;
+  margin: 20px 0;
+  color: #c7afff;
+}
+@media (max-width: 1050px) {
+  .workspace {
+    grid-template-columns: 305px minmax(0, 1fr);
+    gap: 20px;
+  }
+  .hero p:last-child {
+    max-width: 54%;
+  }
+  .hero h2 {
+    font-size: 4.5vw;
+  }
+  .importer {
+    padding: 19px;
+  }
+}
+@media (max-width: 850px) {
+  .workspace {
+    grid-template-columns: 100%;
+    padding-block: 20px;
+  }
+  .workspace aside {
+    display: contents;
+  }
+  .library {
+    order: 3;
+    margin: 0;
+  }
+  .hero {
+    min-height: 270px;
+  }
+  .hero h2 {
+    font-size: 7vw;
+  }
+  .page {
+    padding-inline: 16px;
+  }
+  .mast .page {
+    padding-block: 15px;
+    gap: 8px;
+  }
+  .mast h1 {
+    font-size: 17px;
+  }
+  .login {
+    font-size: 12px;
+    padding: 9px;
+    gap: 5px;
+  }
+}
+@media (max-width: 540px) {
+  .hero {
+    padding: 22px;
+    min-height: 235px;
+  }
+  .hero h2 {
+    font-size: 9vw;
+    margin: 15px 0;
+  }
+  .hero p:last-child {
+    font-size: 13px;
+    max-width: 90%;
+  }
+  .hero .eyebrow {
+    font-size: 10px;
+  }
+  .stack {
+    top: 5%;
+    width: 46%;
+  }
+}

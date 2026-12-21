@@ -1,7 +1,9 @@
+import '@fontsource-variable/manrope';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import './index.css';
+import './workspace.css';
 
 /**
  * The whole application is mounted here, and nothing else happens at startup: no
