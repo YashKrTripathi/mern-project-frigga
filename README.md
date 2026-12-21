@@ -5,9 +5,13 @@
 
 When you join a project, you often know what you want to change before you know which file to open. RepoSense indexes a GitHub repository and answers questions about its code. Each source card links to the relevant file and line range so you can check the answer yourself.
 
-[Code0 development log](#working-with-code0) · [Demo](#demo) · [Deployment](#ubuntu-deployment) · [Run locally](#run-locally) · [Tests](#testing)
+[Code0 development log](.code0/docs/CODE0-DEVELOPMENT-LOG.md) · [Demo](#demo) · [Deployment](#ubuntu-deployment) · [Run locally](#run-locally) · [Tests](#testing)
 
 ## Working with Code0
+
+**[Read the full Code0 development log](.code0/docs/CODE0-DEVELOPMENT-LOG.md)** | [Download the original Word log](https://raw.githubusercontent.com/YashKrTripathi/mern-project-frigga/main/.code0/docs/CODE0-DEVELOPMENT-LOG.docx)
+
+The December 20 log records 181 tests at that stage. The [submission build](#testing) passed 195 tests on December 21.
 
 I used the [Code0 VS Code extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0) during the original development phases. The [approved task list](.code0/tasks/6b26cf3c18b0984e7713e330.md) and [phase notes](docs/phase1.md) record the starting scope. These are five examples of the work and how I checked it.
 
